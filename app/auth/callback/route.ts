@@ -25,6 +25,9 @@ export async function GET(request: NextRequest) {
       return redirect("/login?verified=1");
     }
     console.warn("Auth code exchange failed", { code: error.code, status: error.status });
+    if (error.code === "pkce_code_verifier_not_found") {
+      return redirect("/login?verification=continue_sign_in");
+    }
     return redirect("/login?verification=session_failed");
   } else if (
     tokenHash &&

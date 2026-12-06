@@ -21,6 +21,7 @@ function LoginForm() {
     searchParams.get("verification") === "failed";
 
   const sessionFailed = searchParams.get("verification") === "session_failed";
+  const continueSignIn = searchParams.get("verification") === "continue_sign_in";
 
   async function submit(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
@@ -80,12 +81,20 @@ function LoginForm() {
         </p>
       )}
 
+      {continueSignIn && (
+        <p role="status" className="auth-foot">
+          <strong>Continue to sign in.</strong>{" "}
+          Please use your registered email and password to continue.
+          If your email is not yet confirmed, follow the confirmation
+          instructions in your inbox.
+        </p>
+      )}
+
       {sessionFailed && (
         <p role="status" className="auth-foot">
           We couldn&apos;t complete the automatic sign-in. Your email may
           already be confirmed. Please sign in with your registered email
-          and password. If your email is not confirmed, request a fresh
-          confirmation link or contact support.
+          and password. If your email is not confirmed, check the confirmation instructions in your inbox.
         </p>
       )}
 
@@ -93,7 +102,7 @@ function LoginForm() {
         <p role="alert" className="auth-error">
           We couldn&apos;t complete verification from this link. It may have
           expired or already been used. If you have already confirmed your
-          email, please sign in. Otherwise, request a fresh confirmation link.
+          email, please sign in. Otherwise, check the confirmation instructions in your inbox.
         </p>
       )}
 
