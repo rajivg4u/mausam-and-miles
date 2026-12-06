@@ -20,6 +20,8 @@ function LoginForm() {
   const verificationFailed =
     searchParams.get("verification") === "failed";
 
+  const sessionFailed = searchParams.get("verification") === "session_failed";
+
   async function submit(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
     setBusy(true);
@@ -78,10 +80,20 @@ function LoginForm() {
         </p>
       )}
 
+      {sessionFailed && (
+        <p role="status" className="auth-foot">
+          We couldn&apos;t complete the automatic sign-in. Your email may
+          already be confirmed. Please sign in with your registered email
+          and password. If your email is not confirmed, request a fresh
+          confirmation link or contact support.
+        </p>
+      )}
+
       {verificationFailed && (
         <p role="alert" className="auth-error">
-          We couldn&apos;t verify your email link.
-          It may have expired or already been used.
+          We couldn&apos;t complete verification from this link. It may have
+          expired or already been used. If you have already confirmed your
+          email, please sign in. Otherwise, request a fresh confirmation link.
         </p>
       )}
 

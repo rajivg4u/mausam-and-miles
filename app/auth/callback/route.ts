@@ -9,6 +9,12 @@ export async function GET(request: NextRequest) {
   const tokenHash = searchParams.get("token_hash");
   const type = searchParams.get("type");
 
+  const redirect = (path: string) => {
+    const response = NextResponse.redirect(new URL(path, origin));
+    response.headers.set("Cache-Control", "private, no-store");
+    return response;
+  };
+
   const supabase = await createClient();
 
   if (code) {
@@ -16,10 +22,10 @@ export async function GET(request: NextRequest) {
       await supabase.auth.exchangeCodeForSession(code);
 
     if (!error) {
-      return NextResponse.redirect(
-        new URL("/login?verified=1", origin)
-      );
+      return redirect("/login?verified=1");
     }
+    console.warn("Auth code exchange failed", { code: error.code, status: error.status });
+    return redirect("/login?verification=session_failed");
   } else if (
     tokenHash &&
     (type === "signup" ||
@@ -36,18 +42,13 @@ export async function GET(request: NextRequest) {
 
     if (!error) {
       if (type === "recovery") {
-        return NextResponse.redirect(
-          new URL("/reset-password", origin)
-        );
+        return redirect("/reset-password");
       }
 
-      return NextResponse.redirect(
-        new URL("/login?verified=1", origin)
-      );
+      return redirect("/login?verified=1");
     }
+    console.warn("Auth token verification failed", { code: error.code, status: error.status });
   }
 
-  return NextResponse.redirect(
-    new URL("/login?verification=failed", origin)
-  );
+  return redirect("/login?verification=failed");
 }
