@@ -1,6 +1,7 @@
 "use client";
 
 import dynamic from "next/dynamic";
+import JourneyPlanner from "@/components/JourneyPlanner";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { createClient } from "@/lib/supabase/client";
@@ -65,6 +66,7 @@ export default function Home() {
   const [places, setPlaces] = useState<Place[]>([]);
   const [radius, setRadius] = useState(10);
   const [tab, setTab] = useState<Tab>("discover");
+  const [heroMode, setHeroMode] = useState<"explore" | "journey">("explore");
   const [unit, setUnit] = useState<"C" | "F">("C");
   const [loadingWeather, setLoadingWeather] = useState(false);
   const [loadingPlaces, setLoadingPlaces] = useState(false);
@@ -477,7 +479,11 @@ const useMyLocation = () => {
             your next getaway.
           </p>
 
-          <div className="search-area">
+          <div className="journey-mode" aria-label="Search mode">
+            <button type="button" aria-pressed={heroMode === "explore"} onClick={() => setHeroMode("explore")}>Explore Places</button>
+            <button type="button" aria-pressed={heroMode === "journey" && isAuthenticated} onClick={() => { if (requireLogin()) setHeroMode("journey"); }}>Plan a Journey</button>
+          </div>
+          {heroMode === "journey" && isAuthenticated ? <JourneyPlanner initialOrigin={city} /> : <div className="search-area">
             <div className="search-autocomplete">
               <div className="search-box">
                 <Search size={20} />
@@ -540,6 +546,7 @@ const useMyLocation = () => {
             </button>
           </div>
 
+          }
           {error && <p className="error-message">{error}</p>}
           {!isAuthenticated && (
             <section className="guest-features" aria-label="What you can do with Mausam & Miles">
@@ -687,7 +694,7 @@ const useMyLocation = () => {
                   <div className="eyebrow">EXPLORE AROUND YOU</div>
                   <h2>Nearby attractions</h2>
                   <p className="muted">
-                    Showing up to 5 nearest places around {city.name}.
+                    Showing nearby places around {city.name}.
                   </p>
                 </div>
                 <div className="radius-control">
