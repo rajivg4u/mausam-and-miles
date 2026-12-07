@@ -1,6 +1,8 @@
 "use client";
 
 import dynamic from "next/dynamic";
+import { Fragment } from "react";
+import type { JourneyResult } from "@/lib/journey-types";
 import JourneyPlanner from "@/components/JourneyPlanner";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
@@ -55,6 +57,9 @@ const DEFAULT_CITY: City = {
   longitude: 80.2707
 };
 
+function journeyDuration(minutes:number){const m=Math.round(minutes);return `${Math.floor(m/60)}h ${m%60}m`;}
+function journeyDate(value:string){return new Date(value).toLocaleDateString("en-GB",{timeZone:"Asia/Kolkata",day:"2-digit",month:"short",year:"numeric"});}
+function journeyTime(value:string){return new Date(value).toLocaleTimeString("en-GB",{timeZone:"Asia/Kolkata",hour:"numeric",minute:"2-digit",hour12:true}).toUpperCase()+" IST";}
 export default function Home() {
   const router = useRouter();
   const [city, setCity] = useState<City>(DEFAULT_CITY);
@@ -66,6 +71,10 @@ export default function Home() {
   const [places, setPlaces] = useState<Place[]>([]);
   const [radius, setRadius] = useState(10);
   const [tab, setTab] = useState<Tab>("discover");
+  const [journeyResult,setJourneyResult]=useState<JourneyResult|null>(null);
+  const [journeyDirection,setJourneyDirection]=useState<"full"|"outbound"|"inbound">("outbound");
+  const fullJourney = journeyDirection === "full" && !!journeyResult?.inbound;
+  const activeJourney=journeyDirection === "inbound" ? journeyResult?.inbound ?? journeyResult?.outbound : journeyResult?.outbound;
   const [heroMode, setHeroMode] = useState<"explore" | "journey">("explore");
   const [unit, setUnit] = useState<"C" | "F">("C");
   const [loadingWeather, setLoadingWeather] = useState(false);
@@ -124,6 +133,8 @@ export default function Home() {
       const { error } = await supabase.auth.signOut();
       if (error) throw error;
       setIsAuthenticated(false);
+      setJourneyResult(null);
+      setHeroMode("explore");
       setUserName(null);
       setWeather(null);
       setPlaces([]);
@@ -431,19 +442,19 @@ const useMyLocation = () => {
         <nav className="desktop-nav">
           <button
             className={tab === "discover" ? "nav-active" : ""}
-            onClick={() => { if (requireLogin()) setTab("discover"); }}
+            onClick={() => { if (requireLogin()) {setHeroMode("explore");setJourneyResult(null);setTab("discover");} }}
           >
             Discover
           </button>
           <button
             className={tab === "planner" ? "nav-active" : ""}
-            onClick={() => { if (requireLogin()) setTab("planner"); }}
+            onClick={() => { if (requireLogin()) {setHeroMode("explore");setJourneyResult(null);setTab("planner");} }}
           >
             Trip planner
           </button>
           <button
             className={tab === "saved" ? "nav-active" : ""}
-            onClick={() => { if (requireLogin()) setTab("saved"); }}
+            onClick={() => { if (requireLogin()) {setHeroMode("explore");setJourneyResult(null);setTab("saved");} }}
           >
             Saved places
           </button>
@@ -480,10 +491,10 @@ const useMyLocation = () => {
           </p>
 
           <div className="journey-mode" aria-label="Search mode">
-            <button type="button" aria-pressed={heroMode === "explore"} onClick={() => setHeroMode("explore")}>Explore Places</button>
-            <button type="button" aria-pressed={heroMode === "journey" && isAuthenticated} onClick={() => { if (requireLogin()) setHeroMode("journey"); }}>Plan a Journey</button>
+            <button type="button" aria-pressed={heroMode === "explore"} onClick={() => {setHeroMode("explore");setJourneyResult(null);}}>Explore Places</button>
+            <button type="button" aria-pressed={heroMode === "journey" && isAuthenticated} onClick={() => { if (requireLogin()) {setHeroMode("journey");setTab("discover");} }}>Plan a Journey</button>
           </div>
-          {heroMode === "journey" && isAuthenticated ? <JourneyPlanner initialOrigin={city} /> : <div className="search-area">
+          {heroMode === "journey" && isAuthenticated ? <JourneyPlanner initialOrigin={city} onResult={result=>{setJourneyResult(result);setJourneyDirection("outbound");}} /> : <div className="search-area">
             <div className="search-autocomplete">
               <div className="search-box">
                 <Search size={20} />
@@ -584,7 +595,14 @@ const useMyLocation = () => {
       </section>
 
       <div className="content">
-        {authReady && isAuthenticated && tab === "discover" && (
+        {authReady && isAuthenticated && heroMode === "journey" && <section id="journey-result" className="journey-output">
+          {activeJourney && journeyResult ? <><h2>Your journey</h2>{journeyResult.inbound&&<div className="journey-metrics"><strong>{(journeyResult.outbound.distanceKm+journeyResult.inbound.distanceKm).toFixed(1)} km round trip</strong><strong>{journeyDuration((journeyResult.outbound.drivingSeconds+journeyResult.inbound.drivingSeconds)/60)} total driving</strong><strong>{journeyDate(journeyResult.outbound.departure)} – {journeyDate(journeyResult.inbound.arrival)}</strong></div>}{journeyResult.inbound && <div className="journey-direction"><button onClick={()=>setJourneyDirection("outbound")} aria-pressed={journeyDirection==="outbound"}>Outbound</button><button onClick={()=>setJourneyDirection("inbound")} aria-pressed={journeyDirection==="inbound"}>Return</button><button onClick={()=>setJourneyDirection("full")} aria-pressed={journeyDirection==="full"}>Full Journey</button></div>}
+          {fullJourney && journeyResult.inbound ? <div className="journey-metrics"><strong>{journeyDuration((Date.parse(journeyResult.inbound.arrival)-Date.parse(journeyResult.outbound.departure))/60000)} total trip including destination stay</strong></div> : <div className="journey-metrics"><strong>{activeJourney.distanceKm.toFixed(1)} km</strong><strong>{journeyDuration(activeJourney.drivingSeconds/60)} driving</strong><strong>{journeyDuration((Date.parse(activeJourney.arrival)-Date.parse(activeJourney.departure))/60000)} total journey</strong></div>}
+          <div className="place-layout"><div className="place-list" key={journeyDirection}>{(fullJourney && journeyResult.inbound ? [journeyResult.outbound, journeyResult.inbound] : [activeJourney]).map((leg,index)=>{const isReturn=fullJourney ? index===1 : journeyDirection==="inbound";const startName=(isReturn ? journeyResult.outbound : journeyResult.inbound)?.stops.slice(-1)[0]?.name;return <Fragment key={index}>{fullJourney&&index===1&&<article className="place-card"><div className="place-info"><h3>Destination stay — {startName}</h3><p>{journeyDuration((Date.parse(leg.departure)-Date.parse(journeyResult.outbound.arrival))/60000)}</p><p>{journeyDate(journeyResult.outbound.arrival)} {journeyTime(journeyResult.outbound.arrival)} – {journeyDate(leg.departure)} {journeyTime(leg.departure)}</p></div></article>}{fullJourney&&<h3>{isReturn?"Return journey":"Outbound journey"}</h3>}<h3>{journeyDate(leg.departure)}</h3><article className="place-card"><div className="place-info"><h3>{startName || "Journey"} — Departure</h3><p>{journeyTime(leg.departure)}</p></div></article>{leg.stops.map((s,i)=><Fragment key={i}>{journeyDate(s.arrival)!==journeyDate(i?leg.stops[i-1].departure:leg.departure)&&<h3>{journeyDate(s.arrival)}</h3>}<article className="place-card"><div className="place-info"><h3>{s.name}</h3><p>{s.distanceKm.toFixed(1)} km · Arrive {journeyTime(s.arrival)}</p>{s.nights&&<p>Overnight stay · {s.nights} {s.nights===1?"night":"nights"}</p>}{!s.nights&&s.departure!==s.arrival&&journeyDate(s.departure)===journeyDate(s.arrival)&&<p>Depart {journeyTime(s.departure)}</p>}</div></article>{s.departure!==s.arrival&&journeyDate(s.departure)!==journeyDate(s.arrival)&&<><h3>{journeyDate(s.departure)}</h3><article className="place-card"><div className="place-info"><h3>{s.name} — Resume journey</h3><p>{journeyTime(s.departure)}</p></div></article></>}</Fragment>)}</Fragment>;})}</div><div className="map-panel"><MapView latitude={activeJourney.geometry[0][0]} longitude={activeJourney.geometry[0][1]} places={[]} journey={activeJourney} returnJourney={fullJourney ? journeyResult.inbound ?? undefined : undefined}/></div></div>
+          {fullJourney&&<p><span style={{color:"#176b64"}}>━ Outbound</span> · <span style={{color:"#5579ba"}}>┄ Return</span></p>}
+          <p>{activeJourney.checkpoints.length+(fullJourney ? journeyResult.inbound?.checkpoints.length ?? 0 : 0)} weather checkpoint times prepared. Forecasts not yet fetched.</p>{journeyResult.notices.map(n=><p key={n} className="journey-notice">{n}</p>)}<p>Routing: <a href="https://openrouteservice.org/">openrouteservice</a> · © OpenStreetMap contributors</p></>:<p>Enter your journey details above to calculate your route.</p>}
+        </section>}
+        {authReady && isAuthenticated && heroMode === "explore" && tab === "discover" && (
           <>
             <div className="section-heading">
               <div>
@@ -964,19 +982,19 @@ const useMyLocation = () => {
       <nav className="mobile-nav">
         <button
           className={tab === "discover" ? "nav-active" : ""}
-          onClick={() => { if (requireLogin()) setTab("discover"); }}
+          onClick={() => { if (requireLogin()) {setHeroMode("explore");setJourneyResult(null);setTab("discover");} }}
         >
           <Compass size={19} /> Discover
         </button>
         <button
           className={tab === "planner" ? "nav-active" : ""}
-          onClick={() => { if (requireLogin()) setTab("planner"); }}
+          onClick={() => { if (requireLogin()) {setHeroMode("explore");setJourneyResult(null);setTab("planner");} }}
         >
           <CalendarDays size={19} /> Plan
         </button>
         <button
           className={tab === "saved" ? "nav-active" : ""}
-          onClick={() => { if (requireLogin()) setTab("saved"); }}
+          onClick={() => { if (requireLogin()) {setHeroMode("explore");setJourneyResult(null);setTab("saved");} }}
         >
           <Heart size={19} /> Saved
         </button>

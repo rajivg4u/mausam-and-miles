@@ -2443,3 +2443,11 @@ a {
 .journey-error {background:#fff2f0;color:#b42318;padding:10px;border-radius:8px;}
 .journey-review {background:var(--mint);padding:14px;border-radius:10px;display:grid;gap:6px;font-size:14px;}
 @media(max-width:650px){.journey-grid{grid-template-columns:minmax(0,1fr);}.journey-mode button{padding:9px 12px;}}
+
+/* V4.3.2 journey results reuse the existing map and list layout. */
+.journey-output {scroll-margin-top: 24px; margin: 24px 0;}
+.journey-metrics,.journey-direction {display:flex;flex-wrap:wrap;gap:12px;margin:16px 0;}
+.journey-metrics strong,.journey-direction button {padding:12px 16px;border:1px solid var(--border);border-radius:10px;background:white;color:var(--ink);}
+.journey-direction button[aria-pressed="true"] {background:var(--primary);color:white;}
+.journey-notice {color:var(--muted);font-size:13px;}
+.journey-submit:disabled {opacity:.65;cursor:wait;}

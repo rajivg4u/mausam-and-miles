@@ -2,9 +2,10 @@
 
 "use client";
 
-import { MapContainer, Marker, Popup, TileLayer, useMap } from "react-leaflet";
+import { MapContainer, Marker, Popup, TileLayer, Polyline, useMap } from "react-leaflet";
 import L from "leaflet";
 import { useEffect } from "react";
+import type { JourneyRoute } from "@/lib/journey-types";
 import type { Place } from "@/lib/types";
 
 import "leaflet/dist/leaflet.css";
@@ -13,6 +14,8 @@ type Props = {
   latitude: number;
   longitude: number;
   places: Place[];
+  journey?: JourneyRoute;
+  returnJourney?: JourneyRoute;
 };
 
 const attractionIcon = L.divIcon({
@@ -22,6 +25,11 @@ const attractionIcon = L.divIcon({
   iconAnchor: [16, 28]
 });
 
+function FitJourney({journey,returnJourney}:{journey:JourneyRoute;returnJourney?:JourneyRoute}) {
+  const map=useMap();
+  useEffect(()=>{map.fitBounds(L.latLngBounds([...journey.geometry,...(returnJourney?.geometry ?? [])]),{padding:[30,30]});},[map,journey,returnJourney]);
+  return null;
+}
 function MapLayout({ latitude, longitude }: Pick<Props, "latitude" | "longitude">) {
   const map = useMap();
   useEffect(() => {
@@ -44,7 +52,7 @@ function MapLayout({ latitude, longitude }: Pick<Props, "latitude" | "longitude"
 export default function MapView({
   latitude,
   longitude,
-  places
+  places, journey, returnJourney
 }: Props) {
   return (
     <MapContainer
@@ -59,9 +67,11 @@ export default function MapView({
         url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png"
       />
 
-      <Marker position={[latitude, longitude]}>
+      {journey && <><FitJourney journey={journey} returnJourney={returnJourney}/><Polyline positions={journey.geometry} pathOptions={{color:"#176b64",weight:returnJourney?8:5}}/><Marker position={journey.geometry[0]}><Popup>Journey start</Popup></Marker>{journey.stops.map((s,i)=><Marker key={i} position={s.point}><Popup>{s.name}<br/>{s.distanceKm.toFixed(1)} km</Popup></Marker>)}</>}
+      {returnJourney && <><Polyline positions={returnJourney.geometry} pathOptions={{color:"#5579ba",weight:4,dashArray:"8 8"}}/>{returnJourney.stops.map((s,i)=><Marker key={`return-${i}`} position={s.point}><Popup>Return: {s.name}<br/>{s.distanceKm.toFixed(1)} km</Popup></Marker>)}</>}
+      {!journey && <Marker position={[latitude, longitude]}>
         <Popup>Your selected location</Popup>
-      </Marker>
+      </Marker>}
 
       {places.map((place) => (
         <Marker
