@@ -34,7 +34,7 @@ export async function POST(request:Request){
     const outbound=await route([d.origin,...d.stops.map(s=>s.location!),d.destination],d.stops,date(d.departure));
     if(d.returnDeparture&&date(d.returnDeparture)<Date.parse(outbound.arrival))return fail('Return departure must be after estimated destination arrival.',400);
     const inbound=d.returnDeparture?await route([d.destination,...d.returnStops.map(s=>s.location!),d.origin],d.returnStops,date(d.returnDeparture)):null;
-    const notices=['Driving estimates do not include live traffic. Checkpoint times are interpolated within each road leg.','Weather forecasts and route colours arrive in V4.3.3; smart sampling in V4.3.4.'];
+    const notices=['Driving estimates do not include live traffic. Checkpoint times are interpolated within each road leg.','Smart currently uses 50 km checkpoints; adaptive sampling is planned for V4.3.4.'];
     if(d.transport==='motorcycle')notices.push('Motorcycle uses car routing as an approximation; verify motorcycle access.');
     if(d.avoidNight||d.maxDrivingHours)notices.push('Night driving and daily driving limits are preferences only in this release.');
 

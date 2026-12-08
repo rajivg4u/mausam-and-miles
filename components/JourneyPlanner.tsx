@@ -52,8 +52,38 @@ export default function JourneyPlanner({ initialOrigin, onResult }: { initialOri
   const [locating,setLocating]=useState(false);
   const [busy,setBusy]=useState(false);
   const requestId=useRef(0);
-  function setDraft(value:null) { requestId.current++; onResult(value); setBusy(false); }
-  useEffect(()=>()=>{requestId.current++;},[]);
+  const advisoryRef=useRef<HTMLDialogElement>(null);
+  const departureRef=useRef<HTMLInputElement>(null);
+  const returnDepartureRef=useRef<HTMLInputElement>(null);
+  const acknowledgedDates=useRef<{Outbound?:string;Return?:string}>({});
+  const advisoryTimer=useRef<ReturnType<typeof setTimeout>|null>(null);
+  const pendingDraft=useRef<JourneyDraft|null>(null);
+  const [warningLegs,setWarningLegs]=useState<string[]>([]);
+  function cancelAdvisoryTimer() {
+    if(advisoryTimer.current!==null) {clearTimeout(advisoryTimer.current);advisoryTimer.current=null;}
+  }
+  function needsWarning(leg:"Outbound"|"Return",value:string) {
+    return /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(value) &&
+      Date.parse(value+"+05:30")>Date.now()+15*86400000 &&
+      acknowledgedDates.current[leg]!==value.slice(0,10);
+  }
+  function scheduleAdvisory(leg:"Outbound"|"Return",value:string) {
+    cancelAdvisoryTimer();
+    if(!needsWarning(leg,value)) return;
+    advisoryTimer.current=setTimeout(()=>{
+      advisoryTimer.current=null;
+      if(needsWarning(leg,value)) {pendingDraft.current=null;setWarningLegs([leg]);}
+    },650);
+  }
+  function dismissAdvisory(changeDates=false) {
+    pendingDraft.current=null;
+    setWarningLegs([]);
+    advisoryRef.current?.close();
+    if(changeDates) (warningLegs.includes("Outbound")?departureRef:returnDepartureRef).current?.focus();
+  }
+  useEffect(()=>{if(warningLegs.length && !advisoryRef.current?.open) advisoryRef.current?.showModal();},[warningLegs]);
+  function setDraft(value:null) { pendingDraft.current=null; advisoryRef.current?.close(); requestId.current++; onResult(value); setBusy(false); }
+  useEffect(()=>()=>{requestId.current++;if(advisoryTimer.current!==null)clearTimeout(advisoryTimer.current);},[]);
   const nextId=useRef(1);
   function chooseReturnMode(mode: ReturnMode | "") {
     setReturnMode(mode); setDraft(null);
@@ -74,8 +104,12 @@ export default function JourneyPlanner({ initialOrigin, onResult }: { initialOri
       try {const r=await fetch(`/api/reverse-geocode?lat=${coords.latitude}&lon=${coords.longitude}`);if(!r.ok)throw new Error();const c:City=await r.json();if(c.country!=="India")throw new Error();setOrigin(c);setDraft(null);}catch{setMessage("Unable to identify an Indian starting place. Please search manually.");}finally{setLocating(false);}
     },()=>{setLocating(false);setMessage("Location permission unavailable. Please search manually.");},{timeout:10000});
   }
+  async function calculate(draft:JourneyDraft) {
+    const id=++requestId.current;setBusy(true);
+    try {const r=await fetch('/api/journey/route',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(draft)});const data=await r.json();if(!r.ok)throw new Error(data.error||'Route unavailable');if(id===requestId.current){onResult(data);requestAnimationFrame(()=>document.getElementById('journey-result')?.scrollIntoView({behavior:'smooth'}));}}catch(err){if(id===requestId.current)setMessage(err instanceof Error?err.message:'Unable to plan journey.');}finally{if(id===requestId.current)setBusy(false);}
+  }
   return <form className="journey-form" onChange={()=>setDraft(null)} onSubmit={async e=>{
-    e.preventDefault();setDraft(null);setMessage("");
+    e.preventDefault();cancelAdvisoryTimer();setDraft(null);setMessage("");
     if(!origin||!destination){setMessage("Select both places from the search results.");return;}
     if(origin.latitude===destination.latitude&&origin.longitude===destination.longitude){setMessage("Choose a different destination.");return;}
     if(departure<indiaNow()){setMessage("Choose a future departure time.");return;}
@@ -83,23 +117,32 @@ export default function JourneyPlanner({ initialOrigin, onResult }: { initialOri
     if(stops.some(s=>!s.location)){setMessage("Select a location for every stop. Automatic suggestions are coming later.");return;}
     if(round&&(!returnMode||(returnMode!=="direct"&&(!returnStops.length||returnStops.some(s=>!s.location))))){setMessage("Choose a return stop preference and select every return stop, or choose direct return.");return;}
     const draft:JourneyDraft={origin,destination,departure,returnDeparture:round?returnDeparture:null,returnMode:round&&returnMode?returnMode:null,returnStops:round&&returnMode!=="direct"?returnStops:[],transport,travellers,stops,forecast,budget:budget?Number(budget):null,maxDrivingHours,avoidNight,avoidTolls,interests,fuel};
-    const id=++requestId.current;setBusy(true);
-    try {const r=await fetch('/api/journey/route',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(draft)});const data=await r.json();if(!r.ok)throw new Error(data.error||'Route unavailable');if(id===requestId.current){onResult(data);requestAnimationFrame(()=>document.getElementById('journey-result')?.scrollIntoView({behavior:'smooth'}));}}catch(err){if(id===requestId.current)setMessage(err instanceof Error?err.message:'Unable to plan journey.');}finally{if(id===requestId.current)setBusy(false);}
+    const legs=[...(needsWarning("Outbound",departure)?["Outbound"]:[]),...(round&&needsWarning("Return",returnDeparture)?["Return"]:[])];
+    if(legs.length){pendingDraft.current=draft;setWarningLegs(legs);return;}
+    await calculate(draft);
   }}>
     <h2>Plan your journey</h2><small>India · All times in IST · Road routing · Estimated timings</small>
     <div className="journey-grid"><PlaceInput label="Starting place" value={origin} onChange={c=>{setOrigin(c);setDraft(null);}}/><PlaceInput label="Destination" value={destination} onChange={c=>{setDestination(c);setDraft(null);}}/></div>
     <button type="button" className="journey-secondary" disabled={locating} onClick={()=>void locate()}>{locating?"Locating…":"Use my current location"}</button>
     <div className="journey-grid">
-      <label>Departure date and time<input type="datetime-local" required value={departure} onChange={e=>setDeparture(e.target.value)}/></label>
-      <label>Journey type<select value={round?"round":"one"} onChange={e=>setRound(e.target.value==="round")}><option value="one">One way</option><option value="round">Round trip</option></select></label>
+      <label>Departure date and time<input ref={departureRef} type="datetime-local" required value={departure} onChange={e=>{if(e.target.value.slice(0,10)!==departure.slice(0,10))delete acknowledgedDates.current.Outbound;setDeparture(e.target.value);scheduleAdvisory("Outbound",e.target.value);}}/></label>
+      <label>Journey type<select value={round?"round":"one"} onChange={e=>{cancelAdvisoryTimer();const nextRound=e.target.value==="round";setRound(nextRound);if(nextRound)scheduleAdvisory("Return",returnDeparture);}}><option value="one">One way</option><option value="round">Round trip</option></select></label>
       <label>Transport<select value={transport} onChange={e=>setTransport(e.target.value as JourneyDraft["transport"])}><option value="car">Car</option><option value="motorcycle">Motorcycle</option></select></label>
       <label>Travellers<input type="number" min="1" max="50" required value={travellers} onChange={e=>setTravellers(Number(e.target.value))}/></label>
     </div>
+
     {stopEditor(stops,setStops,round?"Outbound stops":"Planned stops")}
-    {round&&<div className="journey-stop"><h3>Return journey</h3><p>{destination?.name??"Destination"} → {origin?.name??"Starting place"}</p><label>Return departure (IST)<input type="datetime-local" required value={returnDeparture} onChange={e=>setReturnDeparture(e.target.value)}/></label><label>Return journey stops<select required value={returnMode} onChange={e=>chooseReturnMode(e.target.value as ReturnMode|"")}><option value="">Choose return stop preference</option><option value="direct">Direct return — no planned stops</option><option value="reverse">Reuse outbound stops in reverse order</option><option value="custom">Plan different stops</option></select></label>{returnMode==="reverse"&&<small>Copied outbound stops are independent. Edit them below or switch modes to copy again.</small>}{(returnMode==="reverse"||returnMode==="custom")&&stopEditor(returnStops,setReturnStops,"Return stops")}</div>}
-    <details><summary>Additional journey preferences</summary><div className="journey-grid"><label>Weather forecast<select value={forecast} onChange={e=>setForecast(e.target.value as JourneyDraft["forecast"])}><option value="smart">Smart — adaptive 25–50 km</option><option value="standard">Standard — 50 km</option><option value="detailed">Detailed — 25 km</option></select></label><label>Budget (₹)<input type="number" min="0" value={budget} onChange={e=>setBudget(e.target.value)}/></label><label>Maximum daily driving hours<input type="number" min="1" max="24" required value={maxDrivingHours} onChange={e=>setMaxDrivingHours(Number(e.target.value))}/></label><label>Fuel type<select value={fuel} onChange={e=>setFuel(e.target.value)}>{["petrol","diesel","electric","hybrid","cng"].map(x=><option key={x}>{x}</option>)}</select></label></div><div className="journey-checks"><label><input type="checkbox" checked={avoidNight} onChange={e=>setAvoidNight(e.target.checked)}/> Avoid night driving</label><label><input type="checkbox" checked={avoidTolls} onChange={e=>setAvoidTolls(e.target.checked)}/> Avoid tolls</label>{["Hills","Beaches","Cities","Countryside"].map(x=><label key={x}><input type="checkbox" checked={interests.includes(x)} onChange={e=>setInterests(old=>e.target.checked?[...old,x]:old.filter(v=>v!==x))}/>{x}</label>)}</div></details>
+    {round&&<div className="journey-stop"><h3>Return journey</h3><p>{destination?.name??"Destination"} → {origin?.name??"Starting place"}</p><label>Return departure (IST)<input ref={returnDepartureRef} type="datetime-local" required value={returnDeparture} onChange={e=>{if(e.target.value.slice(0,10)!==returnDeparture.slice(0,10))delete acknowledgedDates.current.Return;setReturnDeparture(e.target.value);scheduleAdvisory("Return",e.target.value);}}/></label><label>Return journey stops<select required value={returnMode} onChange={e=>chooseReturnMode(e.target.value as ReturnMode|"")}><option value="">Choose return stop preference</option><option value="direct">Direct return — no planned stops</option><option value="reverse">Reuse outbound stops in reverse order</option><option value="custom">Plan different stops</option></select></label>{returnMode==="reverse"&&<small>Copied outbound stops are independent. Edit them below or switch modes to copy again.</small>}{(returnMode==="reverse"||returnMode==="custom")&&stopEditor(returnStops,setReturnStops,"Return stops")}</div>}
+    <details><summary>Additional journey preferences</summary><div className="journey-grid"><label>Weather forecast<select value={forecast} onChange={e=>setForecast(e.target.value as JourneyDraft["forecast"])}><option value="smart">Smart — 50 km (adaptive coming later)</option><option value="standard">Standard — 50 km</option><option value="detailed">Detailed — 25 km</option></select></label><label>Budget (₹)<input type="number" min="0" value={budget} onChange={e=>setBudget(e.target.value)}/></label><label>Maximum daily driving hours<input type="number" min="1" max="24" required value={maxDrivingHours} onChange={e=>setMaxDrivingHours(Number(e.target.value))}/></label><label>Fuel type<select value={fuel} onChange={e=>setFuel(e.target.value)}>{["petrol","diesel","electric","hybrid","cng"].map(x=><option key={x}>{x}</option>)}</select></label></div><div className="journey-checks"><label><input type="checkbox" checked={avoidNight} onChange={e=>setAvoidNight(e.target.checked)}/> Avoid night driving</label><label><input type="checkbox" checked={avoidTolls} onChange={e=>setAvoidTolls(e.target.checked)}/> Avoid tolls</label>{["Hills","Beaches","Cities","Countryside"].map(x=><label key={x}><input type="checkbox" checked={interests.includes(x)} onChange={e=>setInterests(old=>e.target.checked?[...old,x]:old.filter(v=>v!==x))}/>{x}</label>)}</div></details>
     {message&&<div className="journey-error" role="alert">{message}</div>}
     <button className="journey-submit" type="submit" disabled={busy||locating}>{busy?"Calculating journey…":"Plan my journey"}</button>
 
+    <dialog ref={advisoryRef} className="journey-weather-dialog" aria-labelledby="journey-advisory-title" aria-describedby="journey-advisory-description" onCancel={e=>{e.preventDefault();dismissAdvisory();}}>
+      <div className="journey-dialog-top"><span className="journey-dialog-icon" aria-hidden="true">⚠</span><button type="button" className="journey-dialog-close" aria-label="Close advisory" onClick={()=>dismissAdvisory()}>×</button></div>
+      <h2 id="journey-advisory-title">Weather forecast advisory</h2>
+      <p id="journey-advisory-description">{warningLegs.join(" and ")} travel dates are beyond the 15-day weather forecast window. You can still plan your journey and refresh the weather closer to departure.</p>
+      <div className="journey-dialog-tip">For better weather insights, plan your journey within the next 15 days.</div>
+      <div className="journey-dialog-actions"><button type="button" className="journey-secondary" onClick={()=>dismissAdvisory(true)}>Change dates</button><button type="button" className="journey-submit" onClick={()=>{const draft=pendingDraft.current;if(warningLegs.includes("Outbound"))acknowledgedDates.current.Outbound=departure.slice(0,10);if(warningLegs.includes("Return"))acknowledgedDates.current.Return=returnDeparture.slice(0,10);dismissAdvisory();if(draft)void calculate(draft);}}>Continue planning</button></div>
+    </dialog>
   </form>;
 }

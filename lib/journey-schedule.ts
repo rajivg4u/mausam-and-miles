@@ -14,15 +14,18 @@ export function schedule(legs: RoadLeg[], start: string, intervalKm: number): Jo
     const points=leg.geometry, cumulative=[0];
     for(let i=1;i<points.length;i++) cumulative.push(cumulative[i-1]+distance(points[i-1],points[i]));
     const length=cumulative[cumulative.length-1];
-    let i=1;
+    let i=1, cursor=geometry.length?1:0;
     while(next<metres+leg.metres){
       const fraction=(next-metres)/leg.metres, target=fraction*length;
       while(i<points.length-1&&cumulative[i]<target)i++;
       const a=points[i-1],b=points[i], span=cumulative[i]-cumulative[i-1], f=span?(target-cumulative[i-1])/span:0;
-      checkpoints.push({point:[a[0]+(b[0]-a[0])*f,a[1]+(b[1]-a[1])*f],distanceKm:next/1000,arrival:iso(clock+fraction*leg.seconds*1000)});
+      const point:RoutePoint=[a[0]+(b[0]-a[0])*f,a[1]+(b[1]-a[1])*f];
+      while(cursor<i)geometry.push(points[cursor++]);
+      geometry.push(point);
+      checkpoints.push({point,distanceKm:next/1000,arrival:iso(clock+fraction*leg.seconds*1000)});
       next+=intervalKm*1000;
     }
-    for(let j=geometry.length?1:0;j<points.length;j++)geometry.push(points[j]);
+    for(let j=cursor;j<points.length;j++)geometry.push(points[j]);
     metres+=leg.metres;seconds+=leg.seconds;clock+=leg.seconds*1000;
     const point=points[points.length-1], arrival=iso(clock);
     if(leg.overnight){
