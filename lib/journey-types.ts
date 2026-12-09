@@ -6,5 +6,5 @@ export type JourneyDraft = { origin: City; destination: City; departure: string;
 export type RoutePoint = [number, number]; // latitude, longitude
 export type JourneyCheckpoint = { point: RoutePoint; distanceKm: number; arrival: string };
 export type ScheduledStop = { name: string; point: RoutePoint; arrival: string; departure: string; distanceKm: number; nights?: number };
-export type JourneyRoute = { geometry: RoutePoint[]; distanceKm: number; drivingSeconds: number; departure: string; arrival: string; stops: ScheduledStop[]; checkpoints: JourneyCheckpoint[] };
+export type JourneyRoute = { geometry: RoutePoint[]; distanceKm: number; drivingSeconds: number; departure: string; arrival: string; stops: ScheduledStop[]; checkpoints: JourneyCheckpoint[]; adaptiveCandidates?: JourneyCheckpoint[] };
 export type JourneyResult = { outbound: JourneyRoute; inbound: JourneyRoute | null; notices: string[] };

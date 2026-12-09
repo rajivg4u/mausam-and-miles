@@ -28,13 +28,19 @@ export async function POST(request:Request){
       if(geometry.length<2||!Number.isFinite(s.distance)||s.distance<=0||!Number.isFinite(s.duration)||s.duration<0||geometry.some(p=>!Number.isFinite(p[0])||!Number.isFinite(p[1])))throw new Error('Invalid route geometry.');
       return {geometry,metres:s.distance,seconds:s.duration,name:cities[i+1].name,breakMinutes:stops[i]?.purpose==='overnight'?0:stops[i]?.durationMinutes??0,...(stops[i]?.purpose==='overnight'?{overnight:{nights:stops[i].nights,resumeTime:stops[i].resumeTime}}:{})};
     });
-    return schedule(legs,new Date(start).toISOString(),d.forecast==='detailed'?25:50);
+    const result=schedule(legs,new Date(start).toISOString(),d.forecast==='standard'?50:25);
+    if(d.forecast!=='smart')return result;
+    const mandatory=new Set(result.stops.flatMap(s=>[`${s.distanceKm}@${s.arrival}`,`${s.distanceKm}@${s.departure}`]));
+    const baseline=result.checkpoints.filter(c=>c.distanceKm%50===0||mandatory.has(`${c.distanceKm}@${c.arrival}`));
+    const retained=new Set(baseline);
+    return {...result,checkpoints:baseline,adaptiveCandidates:result.checkpoints.filter(c=>!retained.has(c))};
   }
   try{
     const outbound=await route([d.origin,...d.stops.map(s=>s.location!),d.destination],d.stops,date(d.departure));
     if(d.returnDeparture&&date(d.returnDeparture)<Date.parse(outbound.arrival))return fail('Return departure must be after estimated destination arrival.',400);
     const inbound=d.returnDeparture?await route([d.destination,...d.returnStops.map(s=>s.location!),d.origin],d.returnStops,date(d.returnDeparture)):null;
-    const notices=['Driving estimates do not include live traffic. Checkpoint times are interpolated within each road leg.','Smart currently uses 50 km checkpoints; adaptive sampling is planned for V4.3.4.'];
+    const notices=['Driving estimates do not include live traffic. Checkpoint times are interpolated within each road leg.'];
+    if(d.forecast==='smart')notices.push('Smart Forecast samples every 50 km and adds 25 km checkpoints where sampled weather changes or hazards warrant refinement. Localized conditions may be missed.');
     if(d.transport==='motorcycle')notices.push('Motorcycle uses car routing as an approximation; verify motorcycle access.');
     if(d.avoidNight||d.maxDrivingHours)notices.push('Night driving and daily driving limits are preferences only in this release.');
 

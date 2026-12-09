@@ -2,7 +2,7 @@
 
 import dynamic from "next/dynamic";
 import { Fragment } from "react";
-import { condition, sampleKey, type WeatherResponse } from "@/lib/journey-weather";
+import { condition, sampleKey, loadJourneyWeather, sampledRoute, type WeatherResponse } from "@/lib/journey-weather";
 import type { JourneyResult } from "@/lib/journey-types";
 import JourneyPlanner from "@/components/JourneyPlanner";
 import Link from "next/link";
@@ -86,13 +86,17 @@ export default function Home() {
     if(!journeyResult){setJourneyWeather(null);setWeatherLoading(false);return;}
     setWeatherLoading(true);
     const controller=new AbortController();
-    const checkpoints=[...journeyResult.outbound.checkpoints,...(journeyResult.inbound?.checkpoints??[])];
-    fetch('/api/journey/weather',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({checkpoints}),signal:controller.signal}).then(async r=>{if(!r.ok)throw Error();return await r.json() as WeatherResponse;}).then(data=>{if(!controller.signal.aborted)setJourneyWeather(old=>{const previous=new Map(old?.result===journeyResult?old.data.samples.map(s=>[sampleKey(s),s.forecast] as const):[]);return {result:journeyResult,data:{...data,samples:data.samples.map(s=>({...s,forecast:s.forecast??(s.reason==="provider"?previous.get(sampleKey(s))??null:null)}))},updated:Date.now()};});}).catch(()=>{if(!controller.signal.aborted)setWeatherError(true);}).finally(()=>{if(!controller.signal.aborted)setWeatherLoading(false);});
+    const routes=[journeyResult.outbound,...(journeyResult.inbound?[journeyResult.inbound]:[])];
+    loadJourneyWeather(routes,controller.signal).then(data=>{if(!controller.signal.aborted)setJourneyWeather(old=>{const previous=new Map(old?.result===journeyResult?old.data.samples.map(s=>[sampleKey(s),s.forecast] as const):[]);return {result:journeyResult,data:{...data,samples:data.samples.map(s=>({...s,forecast:s.forecast??(s.reason==="provider"?previous.get(sampleKey(s))??null:null)}))},updated:Date.now()};});}).catch(()=>{if(!controller.signal.aborted)setWeatherError(true);}).finally(()=>{if(!controller.signal.aborted)setWeatherLoading(false);});
     return ()=>controller.abort();
   },[journeyResult,weatherRetry]);
   const weatherData=journeyWeather?.result===journeyResult?journeyWeather?.data:undefined;
-  const selectedKeys=new Set((fullJourney?[...(journeyResult?.outbound.checkpoints??[]),...(journeyResult?.inbound?.checkpoints??[])]:activeJourney?.checkpoints??[]).map(sampleKey));
+  const selectedRoutes=fullJourney&&journeyResult?.inbound?[journeyResult.outbound,journeyResult.inbound]:activeJourney?[activeJourney]:[];
+  const selectedKeys=new Set(selectedRoutes.flatMap(r=>sampledRoute(r,weatherData?.samples??[]).checkpoints).map(sampleKey));
   const selectedSamples=weatherData?.samples.filter(s=>selectedKeys.has(sampleKey(s)))??[];
+  const baselineKeys=new Set(selectedRoutes.flatMap(r=>r.checkpoints).map(sampleKey));
+  const adaptiveCount=selectedSamples.filter(s=>!baselineKeys.has(sampleKey(s))).length;
+  const baselineCount=selectedSamples.length-adaptiveCount;
   const outside=selectedSamples.filter(s=>s.reason==="horizon").length;
   const [heroMode, setHeroMode] = useState<"explore" | "journey">("explore");
   const [unit, setUnit] = useState<"C" | "F">("C");
@@ -618,6 +622,7 @@ const useMyLocation = () => {
           {activeJourney && journeyResult ? <><h2>Your journey</h2>{journeyResult.inbound&&<div className="journey-metrics"><strong>{(journeyResult.outbound.distanceKm+journeyResult.inbound.distanceKm).toFixed(1)} km round trip</strong><strong>{journeyDuration((journeyResult.outbound.drivingSeconds+journeyResult.inbound.drivingSeconds)/60)} total driving</strong><strong>{journeyDate(journeyResult.outbound.departure)} – {journeyDate(journeyResult.inbound.arrival)}</strong></div>}{journeyResult.inbound && <div className="journey-direction"><button onClick={()=>setJourneyDirection("outbound")} aria-pressed={journeyDirection==="outbound"}>Outbound</button><button onClick={()=>setJourneyDirection("inbound")} aria-pressed={journeyDirection==="inbound"}>Return</button><button onClick={()=>setJourneyDirection("full")} aria-pressed={journeyDirection==="full"}>Full Journey</button></div>}
           {fullJourney && journeyResult.inbound ? <div className="journey-metrics"><strong>{journeyDuration((Date.parse(journeyResult.inbound.arrival)-Date.parse(journeyResult.outbound.departure))/60000)} total trip including destination stay</strong></div> : <div className="journey-metrics"><strong>{activeJourney.distanceKm.toFixed(1)} km</strong><strong>{journeyDuration(activeJourney.drivingSeconds/60)} driving</strong><strong>{journeyDuration((Date.parse(activeJourney.arrival)-Date.parse(activeJourney.departure))/60000)} total journey</strong></div>}
           <div className="journey-weather-controls"><label><input type="checkbox" checked={showJourneyWeather} onChange={e=>setShowJourneyWeather(e.target.checked)}/> Show weather on route</label><button className="journey-secondary" type="button" disabled={weatherLoading} onClick={()=>setWeatherRetry(n=>n+1)}>{weatherLoading?"Refreshing weather…":"Refresh weather"}</button><span role="status">{weatherData?`${selectedSamples.filter(s=>s.forecast).length}/${selectedSamples.length} selected journey · ${weatherData.samples.filter(s=>s.forecast).length}/${weatherData.samples.length} trip forecasts available`:weatherError?"Weather unavailable":"Loading journey weather…"}</span></div>
+          {weatherData&&selectedRoutes.some(r=>r.adaptiveCandidates!==undefined)&&<p className="journey-notice">Smart Forecast · {baselineCount} baseline + {adaptiveCount} adaptive checkpoints (selected journey)</p>}
           {weatherData&&<p className="journey-notice">Last successful check: {new Date(journeyWeather!.updated).toLocaleString("en-IN",{timeZone:"Asia/Kolkata"})} IST · Cached forecasts may be up to 15 minutes old.</p>}
           {outside>0&&<p className="journey-advisory" role="status">⚠ {outside} selected journey checkpoints are outside the forecast window. Refresh closer to travel.</p>}
           {(weatherError||weatherData?.partial)&&<p className="journey-advisory" role="status">Some weather requests failed. Previously available forecasts are retained where possible. Try refreshing later.</p>}
