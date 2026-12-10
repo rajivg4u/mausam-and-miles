@@ -2467,3 +2467,28 @@ a {
 .journey-dialog-tip{background:#f5f7f5;color:var(--ink);border-radius:9px;padding:12px;font-size:14px;line-height:1.5;}
 .journey-dialog-actions{display:flex;gap:10px;margin-top:20px;flex-wrap:wrap;}
 .journey-dialog-actions button{flex:1;min-width:130px;font-size:14px;padding:12px;}
+
+/* Smart stop recommendations — scoped to journey results */
+.smart-stops{border:1px solid var(--border);border-radius:14px;background:white;margin:16px 0;color:var(--ink);overflow:hidden;text-align:left;}
+.smart-stops>summary{display:flex;align-items:center;gap:12px;padding:16px;cursor:pointer;list-style:none;color:var(--primary);}
+.smart-stops>summary::-webkit-details-marker{display:none;}
+.smart-stops>summary span{flex:1;min-width:0;display:grid;gap:4px;}
+.smart-stops>summary strong{color:var(--ink);font-size:17px;}
+.smart-stops small{display:block;color:#52656e;font-size:13px;line-height:1.45;}
+.smart-stops[open] .smart-chevron{transform:rotate(180deg);}
+.smart-body{display:grid;gap:14px;padding:16px;border-top:1px solid var(--border);}
+.smart-settings label{display:grid;gap:6px;font-size:13px;font-weight:700;}
+.smart-settings select{width:100%;min-height:44px;border:1px solid var(--border);border-radius:9px;padding:9px 11px;background:white;color:var(--ink);font:inherit;}
+.smart-stops .journey-checks{margin:0;font-size:14px;}
+.smart-group{display:grid;gap:8px;}
+.smart-group h3{margin:0;color:var(--primary-dark);font-size:13px;text-transform:uppercase;letter-spacing:.04em;}
+.smart-card{display:grid;grid-template-columns:42px minmax(0,1fr) auto 32px;align-items:start;gap:10px;border:1px solid var(--border);border-radius:12px;padding:12px;}
+.smart-icon{display:grid;place-items:center;width:42px;height:42px;border-radius:10px;background:var(--mint);color:var(--primary);}
+.smart-copy{display:grid;gap:4px;min-width:0;}
+.smart-stops p{margin:0;font-size:13px;color:#52656e;text-transform:none;line-height:1.5;}
+.smart-duration{background:var(--mint);color:var(--primary-dark);border-radius:8px;padding:7px 9px;font-size:13px;font-weight:700;white-space:nowrap;}
+.smart-dismiss{display:grid;place-items:center;border:0;background:transparent;color:#52656e;cursor:pointer;min-height:32px;}
+.smart-stops :is(button,select,summary):focus-visible{outline:2px solid var(--primary);outline-offset:2px;}
+.smart-totals{border-top:1px solid var(--border);padding-top:12px;}
+.smart-totals strong{display:block;font-size:21px;color:var(--primary-dark);margin-top:4px;}
+@media(max-width:650px){.smart-card{grid-template-columns:36px minmax(0,1fr) 32px;}.smart-icon{width:36px;height:36px;}.smart-duration{grid-column:2;justify-self:start;}.smart-dismiss{grid-column:3;grid-row:1;}.smart-body{padding:12px;}}
