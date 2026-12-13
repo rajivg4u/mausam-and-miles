@@ -19,5 +19,9 @@ export default function StopRecommendations({routes,labels}:{routes:JourneyRoute
     {dismissed.length>0&&<button type="button" className="journey-secondary" onClick={()=>setDismissed([])}>Restore dismissed suggestions</button>}
     <div className="journey-grid smart-totals"><div><small>Original journey</small><strong>{duration(original)}</strong></div><div><small>With suggested breaks</small><strong>{duration(original+extra)}</strong></div></div>
     <p className="journey-notice">Estimates exclude detours and time before departure. Suggestions use the original itinerary; add a suitable named stop and plan again to update arrival times and weather. Take breaks whenever needed.</p>
+    {all.length>0&&<footer style={{borderTop:'1px solid #e6ece8',paddingTop:12,marginTop:8,color:'#71818a',fontSize:12,lineHeight:1.6,overflowWrap:'anywhere'}}>
+      <div>Place discovery powered by <a href="https://www.geoapify.com/" target="_blank" rel="noopener noreferrer" style={{color:'#176b64',textDecoration:'underline'}}>Geoapify</a> · Map data © <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener noreferrer" style={{color:'#176b64',textDecoration:'underline'}}>OpenStreetMap contributors</a></div>
+      <div>Check access and opening hours before travelling.</div>
+    </footer>}
     </div></details>;
 }
