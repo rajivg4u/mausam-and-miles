@@ -12,8 +12,6 @@ function pointAtDistance(route:JourneyRoute,km:number){
  for(let i=0;i<lengths.length;i++){if(remaining<=lengths[i]){const t=lengths[i]?remaining/lengths[i]:0;return [points[i][0]+t*(points[i+1][0]-points[i][0]),points[i][1]+t*(points[i+1][1]-points[i][1])];}remaining-=lengths[i];}return points[points.length-1];
 }
 type NearbyPlace={id:string;name:string;kind:string;source:string;distanceKm:number;latitude:number;longitude:number;rating?:number};
-// Serialize discovery requests to respect the provider concurrency limit.
-let discoveryQueue: Promise<void> = Promise.resolve();
 function NearbyPlaces({lat,lon,category}:{lat:number;lon:number;category:string}){
  const [result,setResult]=useState<{places:NearbyPlace[];partial:boolean}|null>(null);
  const [status,setStatus]=useState<'loading'|'done'|'error'>('loading');
@@ -21,26 +19,24 @@ function NearbyPlaces({lat,lon,category}:{lat:number;lon:number;category:string}
  useEffect(()=>{
   const controller=new AbortController();
   const timer=setTimeout(()=>setSlow(true),5000);
+  let poll:ReturnType<typeof setTimeout>|undefined;
+  let attempts=0;
   const run=async()=>{
    if(controller.signal.aborted)return;
    try{
-    for(let attempt=0;attempt<2;attempt++){
-     if(controller.signal.aborted)return;
-     try{
-      const response=await fetch(`/api/recommendations/nearby?lat=${lat}&lon=${lon}&category=${encodeURIComponent(category)}`,{signal:controller.signal});
-      if(!response.ok){if(response.status===401||response.status===400||response.status===429)break;throw new Error('search');}
-      const data=await response.json() as {places:NearbyPlace[];partial:boolean};
-      if(controller.signal.aborted)return;
-      if(!Array.isArray(data.places))throw new Error('invalid response');
-      if(data.places.length||!data.partial||attempt===1){setResult(data);setStatus('done');return;}
-     }catch{if(controller.signal.aborted)return;}
-     if(attempt===0)await new Promise<void>(resolve=>setTimeout(resolve,1500));
-    }
-    if(!controller.signal.aborted)setStatus('error');
-   }finally{clearTimeout(timer);}
+    const response=await fetch(`/api/recommendations/nearby?lat=${lat}&lon=${lon}&category=${encodeURIComponent(category)}`,{signal:controller.signal});
+    if(!response.ok)throw new Error('search');
+    const data=await response.json() as {places:NearbyPlace[];partial:boolean};
+    if(controller.signal.aborted)return;
+    if(!Array.isArray(data.places))throw new Error('invalid response');
+    setResult(data);
+    if(data.places.length||!data.partial)setStatus('done');
+    if(data.partial&&++attempts<10)poll=setTimeout(run,45000);
+    else setStatus('done');
+   }catch{if(!controller.signal.aborted)setStatus('error');}
   };
-  discoveryQueue=discoveryQueue.then(run,run);
-  return ()=>{controller.abort();clearTimeout(timer);};
+  void run();
+  return ()=>{controller.abort();clearTimeout(timer);if(poll)clearTimeout(poll);};
  },[lat,lon,category]);
  return <div className="nearby-results"><strong>Recommended places nearby</strong>
  {status==='loading'&&<p role="status">{slow?'Recommendations are taking a little longer than expected. Is there a place nearby you already know or would like to try?':'Finding suitable places nearby…'}</p>}
