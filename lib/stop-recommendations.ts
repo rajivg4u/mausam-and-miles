@@ -31,6 +31,7 @@ export function recommendStops(route: JourneyRoute, preferences: StopPreferences
         const useMeal=!!meal&&mealTime<=due&&mealTime<end-10*MIN;
         const time=useMeal?mealTime:due;
         if(time>=end-10*MIN){continuous+=end-cursor;break;}
+        if(!useMeal && stop===route.stops[route.stops.length-1] && end-time<30*MIN){continuous+=end-cursor;break;}
         const beforeDeparture=useMeal&&time===Date.parse(route.departure);
         const minutes=useMeal?Math.max(meal.minutes,preferences.restMinutes):preferences.restMinutes;
         if(useMeal)seen.add(meal.key);

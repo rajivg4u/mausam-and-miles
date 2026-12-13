@@ -29,6 +29,8 @@ export async function POST(request:Request){
       return {geometry,metres:s.distance,seconds:s.duration,name:cities[i+1].name,breakMinutes:stops[i]?.purpose==='overnight'?0:stops[i]?.durationMinutes??0,...(stops[i]?.purpose==='overnight'?{overnight:{nights:stops[i].nights,resumeTime:stops[i].resumeTime}}:{})};
     });
     const result=schedule(legs,new Date(start).toISOString(),d.forecast==='standard'?50:25);
+    result.originName=cities[0].name;
+    result.stops.forEach((stop,i)=>{stop.purpose=stops[i]?.purpose;});
     if(d.forecast!=='smart')return result;
     const mandatory=new Set(result.stops.flatMap(s=>[`${s.distanceKm}@${s.arrival}`,`${s.distanceKm}@${s.departure}`]));
     const baseline=result.checkpoints.filter(c=>c.distanceKm%50===0||mandatory.has(`${c.distanceKm}@${c.arrival}`));
