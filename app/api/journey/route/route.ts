@@ -8,7 +8,7 @@ const fail=(error:string,status:number)=>NextResponse.json({error},{status,heade
 function validCity(c:City|null|undefined):c is City {return !!c&&typeof c.name==='string'&&c.name.length>0&&c.name.length<=200&&c.country==='India'&&Number.isFinite(c.latitude)&&Math.abs(c.latitude)<=90&&Number.isFinite(c.longitude)&&Math.abs(c.longitude)<=180;}
 function date(s:string){if(typeof s!=='string'||!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(s))return NaN;return Date.parse(s+'+05:30');}
 export async function POST(request:Request){
-  const denied=await requireApiUser();if(denied)return denied;
+  const denied=await requireApiUser("journey-route");if(denied)return denied;
   const key=process.env.ORS_API_KEY;if(!key)return fail('Routing service is not configured.',503);
   let d:JourneyDraft;
   try{const raw=await request.text();if(raw.length>30000)return fail('Journey request too large.',413);d=JSON.parse(raw);}catch{return fail('Invalid journey request.',400);}

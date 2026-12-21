@@ -21,6 +21,15 @@ function NearbyPlaces({lat,lon,category}:{lat:number;lon:number;category:string}
    if(controller.signal.aborted)return;
    try{
     const response=await fetch(`/api/recommendations/nearby?lat=${lat}&lon=${lon}&category=${encodeURIComponent(category)}`,{signal:controller.signal});
+    if(response.status===429){
+      if(controller.signal.aborted)return;
+      setSlow(true);
+      const retry=Number(response.headers.get('Retry-After'));
+      // Respect the server's cooldown; jitter prevents all stop cards retrying together.
+      if(++attempts<10)poll=setTimeout(run,Math.max(45,Number.isFinite(retry)?retry:60)*1000+Math.floor(Math.random()*5000));
+      else setStatus(previous=>previous==='done'?'done':'error');
+      return;
+    }
     if(!response.ok)throw new Error('search');
     const data=await response.json() as {places:NearbyPlace[];partial:boolean};
     if(controller.signal.aborted)return;

@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { createClient } from '@/lib/supabase/server';
+import { checkApiRateLimit } from '@/lib/api-rate-limit';
 import { createClient as adminClient } from '@supabase/supabase-js';
 export const runtime = 'nodejs';
 const reply=(body:object,status=200)=>NextResponse.json(body,{status,headers:{'Cache-Control':'private, no-store'}});
@@ -11,6 +12,7 @@ export async function POST(request:NextRequest){
   const session=await createClient();
   const {data:{user},error:authError}=await session.auth.getUser();
   if(authError||!user)return reply({error:'Authentication required.'},401);
+  const denied=await checkApiRateLimit(user.id,'contribution');if(denied)return denied;
   try {
     const raw=await request.text(); if(raw.length>12000)return reply({error:'Request too large.'},413);
     const b=JSON.parse(raw); if(!b||typeof b!=='object')return reply({error:'Invalid contribution.'},400);

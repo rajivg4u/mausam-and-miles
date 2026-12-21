@@ -8,7 +8,7 @@ type Hourly=Record<string,(number|null)[]>;
 const cache=new Map<string,{expires:number;hourly:Hourly}>();
 const key=(p:number[])=>p.map(x=>x.toFixed(4)).join(',');
 export async function POST(request:Request){
-  const denied=await requireApiUser();if(denied)return denied;
+  const denied=await requireApiUser("journey-weather");if(denied)return denied;
   let points:JourneyCheckpoint[];
   try{const raw=await request.text();if(raw.length>150000)throw Error();points=JSON.parse(raw).checkpoints;
     if(!Array.isArray(points)||points.length>600||points.some(p=>!p||!Array.isArray(p.point)||p.point.length!==2||!p.point.every(Number.isFinite)||Math.abs(p.point[0])>90||Math.abs(p.point[1])>180||typeof p.arrival!=='string'||!Number.isFinite(Date.parse(p.arrival))||!Number.isFinite(p.distanceKm)))throw Error();

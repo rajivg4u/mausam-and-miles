@@ -1,10 +1,10 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { createClient } from '@/lib/supabase/server';
+import { checkApiRateLimit } from '@/lib/api-rate-limit';
 import { createClient as adminClient } from '@supabase/supabase-js';
 export const runtime='nodejs';
 export const maxDuration=30;
 type Place={id:string;name:string;latitude:number;longitude:number;kind:string;source:string;rating?:number};
-const limits=new Map<string,{until:number;count:number}>();
 const reply=(body:object,status=200)=>NextResponse.json(body,{status,headers:{'Cache-Control':'private, no-store'}});
 function distance(a:number,b:number,c:number,d:number){const r=Math.PI/180;return 6371*2*Math.asin(Math.min(1,Math.sqrt(Math.sin((c-a)*r/2)**2+Math.cos(a*r)*Math.cos(c*r)*Math.sin((d-b)*r/2)**2)));}
 async function discover(lat:number,lon:number,category:string):Promise<{places:Place[];partial:boolean}> {
@@ -22,7 +22,7 @@ export async function GET(request:NextRequest){
  const db=await createClient();const {data:{user},error}=await db.auth.getUser();if(error||!user)return reply({error:'Authentication required'},401);
  const p=request.nextUrl.searchParams;const lat=Number(p.get('lat')),lon=Number(p.get('lon')),category=p.get('category')??'';
  if(!p.get('lat')||!p.get('lon')||!Number.isFinite(lat)||!Number.isFinite(lon)||lat<6||lat>38||lon<68||lon>98||!['breakfast','lunch','dinner','tea_coffee','rest'].includes(category))return reply({error:'Invalid search location or category'},400);
- const now=Date.now();for(const [k,v] of limits)if(v.until<=now)limits.delete(k);const limit=limits.get(user.id)??{until:now+60000,count:0};if(limit.count>=20)return reply({error:'Too many searches. Try again shortly.'},429);limit.count++;limits.set(user.id,limit);
+ const denied=await checkApiRateLimit(user.id,'nearby-recommendations');if(denied)return denied;
  const {data:own,error:ownError}=await db.from('place_recommendations').select('rating, community_places(id,name,latitude,longitude)').contains('categories',[category]);
  const personal:Place[]=[];for(const row of own??[]){const raw=row.community_places;const place=Array.isArray(raw)?raw[0]:raw;if(place)personal.push({id:`personal:${place.id}`,name:place.name,latitude:Number(place.latitude),longitude:Number(place.longitude),kind:category,source:'Your recommendation',rating:row.rating});}
  let external:Place[]=[];let unavailable=false;try{if(personal.filter(x=>distance(lat,lon,x.latitude,x.longitude)<=5).length<3){const result=await discover(lat,lon,category);external=result.places;unavailable=result.partial;}}catch{unavailable=true;}

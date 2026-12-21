@@ -2554,3 +2554,96 @@ a {
 @media (max-width: 650px) {
   .attraction-toolbar { align-items: flex-start; }
 }
+
+/* V4.3.4.3.2.2.9.2 — stage-based attraction discovery feedback. */
+.attraction-discovery {
+  display: grid;
+  gap: 10px;
+  padding: 13px 16px;
+  margin: 0 0 14px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+}
+.attraction-discovery-copy {
+  display: grid;
+  gap: 3px;
+  min-width: 0;
+}
+.attraction-discovery-copy strong {
+  color: var(--primary-dark);
+  font-size: 13px;
+  font-weight: 700;
+}
+.attraction-discovery-copy p {
+  margin: 0;
+  font-size: 12px;
+  color: var(--muted);
+  line-height: 1.45;
+}
+.attraction-discovery-meter {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 38px;
+  align-items: center;
+  gap: 10px;
+  grid-column: 1 / -1;
+}
+.attraction-discovery-progress {
+  height: 7px;
+  overflow: hidden;
+  background: var(--mint);
+  border-radius: 5px;
+}
+.attraction-discovery-progress span {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: var(--primary);
+  transition: width 450ms ease-out;
+}
+.attraction-discovery-percent {
+  font-size: 12px;
+  color: var(--primary-dark);
+  font-weight: 700;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+.attraction-discovery-paused {
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  border-left: 3px solid var(--orange);
+}
+.attraction-discovery-paused .attraction-discovery-copy strong {
+  color: var(--ink);
+}
+.attraction-discovery-retry {
+  background: var(--surface);
+  color: var(--primary-dark);
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  padding: 8px 12px;
+  min-height: 36px;
+  font: inherit;
+  font-size: 12px;
+  font-weight: 700;
+  cursor: pointer;
+}
+.attraction-discovery-retry:hover {
+  background: var(--mint);
+}
+.attraction-discovery-retry:focus-visible {
+  outline: 2px solid var(--primary);
+  outline-offset: 2px;
+}
+@media (max-width: 540px) {
+  .attraction-discovery-paused {
+    grid-template-columns: 1fr;
+    align-items: start;
+  }
+  .attraction-discovery-retry { justify-self: start; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .attraction-discovery-progress span {
+    transition: none;
+  }
+}

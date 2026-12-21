@@ -8,6 +8,7 @@ import { condition, sampleKey, loadJourneyWeather, sampledRoute, type WeatherRes
 import type { JourneyResult } from "@/lib/journey-types";
 import { attractionScore, qualityReview, rankAttractions, type AttractionSort } from "@/lib/attraction-ranking";
 import JourneyPlanner from "@/components/JourneyPlanner";
+import AttractionDiscoveryStatus from "@/components/AttractionDiscoveryStatus";
 import StopRecommendations from "@/components/StopRecommendations";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
@@ -114,6 +115,10 @@ export default function Home() {
   const [loadingWeather, setLoadingWeather] = useState(false);
   const [loadingPlaces, setLoadingPlaces] = useState(false);
   const [placeDiscovery, setPlaceDiscovery] = useState("pending");
+  const [placeDiscoveryProgress, setPlaceDiscoveryProgress] = useState<number | null>(null);
+  const [showPlaceDiscoveryComplete, setShowPlaceDiscoveryComplete] = useState(false);
+  const placeDiscoveryKey = useRef<string | null>(null);
+  const placeDiscoveryAwaiting = useRef<string | null>(null);
   const [placesRefresh, setPlacesRefresh] = useState(0);
   const [error, setError] = useState("");
   const [category, setCategory] = useState("all");
@@ -238,7 +243,17 @@ export default function Home() {
     if (!authReady || !isAuthenticated) return;
     const controller = new AbortController();
     let poll: ReturnType<typeof setTimeout> | undefined;
+    let hideComplete: ReturnType<typeof setTimeout> | undefined;
     let attempts = 0;
+    const searchKey = `${city.latitude}:${city.longitude}:${radius}`;
+    if (placeDiscoveryKey.current !== searchKey) {
+      placeDiscoveryKey.current = searchKey;
+      placeDiscoveryAwaiting.current = null;
+      setPlaceDiscoveryProgress(null);
+    } else {
+      setPlaceDiscoveryProgress(previous => previous === 100 ? null : previous);
+    }
+    setShowPlaceDiscoveryComplete(false);
     setPlaces([]);
     setLoadingPlaces(true);
     setPlaceDiscovery("pending");
@@ -254,6 +269,24 @@ export default function Home() {
         if (!Array.isArray(data)) throw new Error("Invalid attractions response");
         if (controller.signal.aborted) return;
         const discovery = response.headers.get("X-Attractions-Discovery") ?? "complete";
+        const progressHeader = response.headers.get("X-Attractions-Progress");
+        const progress = progressHeader === "0" || progressHeader === "33" ||
+          progressHeader === "67" || progressHeader === "100" ? Number(progressHeader) : null;
+        if (discovery === "pending" || discovery === "delayed") {
+          placeDiscoveryAwaiting.current = searchKey;
+          setPlaceDiscoveryProgress(previous => progress !== null && progress < 100 ? progress :
+            previous === 100 ? null : previous);
+        } else if (discovery === "complete") {
+          setPlaceDiscoveryProgress(100);
+          if (placeDiscoveryAwaiting.current === searchKey) {
+            placeDiscoveryAwaiting.current = null;
+            setShowPlaceDiscoveryComplete(true);
+            hideComplete = setTimeout(() => setShowPlaceDiscoveryComplete(false), 2200);
+          }
+        } else {
+          placeDiscoveryAwaiting.current = null;
+          setPlaceDiscoveryProgress(null);
+        }
         setPlaces(data);
         setPlaceDiscovery(discovery);
         setLoadingPlaces(false);
@@ -273,6 +306,7 @@ export default function Home() {
     return () => {
       controller.abort();
       if (poll) clearTimeout(poll);
+      if (hideComplete) clearTimeout(hideComplete);
     };
   }, [city, radius, authReady, isAuthenticated, placesRefresh]);
 
@@ -798,12 +832,6 @@ const useMyLocation = () => {
                   <p className="muted">
                     Showing nearby places around {city.name}.
                   </p>
-                  {!loadingPlaces && placeDiscovery === "pending" && (
-                    <small className="muted" role="status">Discovering more attractions in the background…</small>
-                  )}
-                  {!loadingPlaces && (placeDiscovery === "delayed" || placeDiscovery === "waiting") && (
-                    <small className="muted" role="status">More attractions may take a little time to appear. Refresh later for updates.</small>
-                  )}
                 </div>
                 <div className="radius-control">
                   {[5, 10, 20, 30].map((value) => (
@@ -817,6 +845,15 @@ const useMyLocation = () => {
                   ))}
                 </div>
               </div>
+
+              <AttractionDiscoveryStatus
+                loading={loadingPlaces}
+                discovery={placeDiscovery}
+                count={places.length}
+                progress={placeDiscoveryProgress}
+                showComplete={showPlaceDiscoveryComplete}
+                onRefresh={() => setPlacesRefresh(n => n + 1)}
+              />
 
               <div className="attraction-toolbar">
               <div className="filter-row">
@@ -848,11 +885,9 @@ const useMyLocation = () => {
 
               <div className="place-layout">
                   <div className="place-list" key={`${city.latitude}:${city.longitude}:${radius}:${category}:${attractionSort}`} tabIndex={0} role="region" aria-label="Nearby attractions, scroll for more results">
-                    {loadingPlaces && <div className="loading-card">Finding nearby attractions...</div>}
-                    {!loadingPlaces && filteredPlaces.length === 0 && (
+                    {!loadingPlaces && filteredPlaces.length === 0 && (places.length > 0 || placeDiscovery !== "pending") && (
                       <p className="muted">
                         {places.length ? "No places match this category. Try another filter." :
-                          placeDiscovery === "pending" ? "Discovering named attractions near this location…" :
                           placeDiscovery === "delayed" || placeDiscovery === "waiting" ? "No cached attractions available yet." :
                           "No named attractions found in this radius. Try a larger radius."}
                       </p>

@@ -28,7 +28,7 @@ const CITY_ALIASES: Record<string, string> = {
 };
 
 export async function GET(request: NextRequest) {
-  const denied = await requireApiUser();
+  const denied = await requireApiUser("geocode");
   if (denied) return denied;
   const query = new URL(request.url)
     .searchParams.get("q")
