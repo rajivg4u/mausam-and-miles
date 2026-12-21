@@ -6,6 +6,7 @@ import { journeyEvents } from "@/lib/journey-events";
 import { DEFAULT_STOP_PREFERENCES, recommendStops } from "@/lib/stop-recommendations";
 import { condition, sampleKey, loadJourneyWeather, sampledRoute, type WeatherResponse } from "@/lib/journey-weather";
 import type { JourneyResult } from "@/lib/journey-types";
+import { attractionScore, qualityReview, rankAttractions, type AttractionSort } from "@/lib/attraction-ranking";
 import JourneyPlanner from "@/components/JourneyPlanner";
 import StopRecommendations from "@/components/StopRecommendations";
 import Link from "next/link";
@@ -72,6 +73,8 @@ export default function Home() {
   const searchRequestId = useRef(0);
   const [searchingCities, setSearchingCities] = useState(false);
   const [weather, setWeather] = useState<WeatherData | null>(null);
+  const [weatherLocation, setWeatherLocation] = useState<string | null>(null);
+  const weatherRequestId = useRef(0);
   const [places, setPlaces] = useState<Place[]>([]);
   const [radius, setRadius] = useState(10);
   const [tab, setTab] = useState<Tab>("discover");
@@ -110,8 +113,12 @@ export default function Home() {
   const [unit, setUnit] = useState<"C" | "F">("C");
   const [loadingWeather, setLoadingWeather] = useState(false);
   const [loadingPlaces, setLoadingPlaces] = useState(false);
+  const [placeDiscovery, setPlaceDiscovery] = useState("pending");
+  const [placesRefresh, setPlacesRefresh] = useState(0);
   const [error, setError] = useState("");
   const [category, setCategory] = useState("all");
+  const [attractionSort, setAttractionSort] = useState<AttractionSort>("recommended");
+  const [travelInterests, setTravelInterests] = useState<string[]>([]);
   const [saved, setSaved] = useState<number[]>([]);
   const [tripDays, setTripDays] = useState(1);
   const [travellers, setTravellers] = useState(2);
@@ -128,9 +135,11 @@ export default function Home() {
     const supabase = createClient();
     let mounted = true;
 
-    const updateUser = (user: { email?: string; user_metadata?: { first_name?: string } } | null) => {
+    const updateUser = (user: { email?: string; user_metadata?: { first_name?: string; travel_preferences?: unknown } } | null) => {
       if (!mounted) return;
       setIsAuthenticated(Boolean(user));
+      const interests = user?.user_metadata?.travel_preferences;
+      setTravelInterests(Array.isArray(interests) ? interests.filter((v): v is string => typeof v === "string") : []);
       setUserName(user ? (user.user_metadata?.first_name?.trim() || user.email?.split("@")[0] || "Traveller") : null);
       setAuthReady(true);
     };
@@ -167,6 +176,9 @@ export default function Home() {
       setJourneyResult(null);
       setHeroMode("explore");
       setUserName(null);
+      setTravelInterests([]);
+      weatherRequestId.current += 1;
+      setWeatherLocation(null);
       setWeather(null);
       setPlaces([]);
       setSearch("");
@@ -188,6 +200,8 @@ export default function Home() {
   );
 
   const loadWeather = useCallback(async (selectedCity: City) => {
+    const requestId = ++weatherRequestId.current;
+    const locationKey = `${selectedCity.latitude}:${selectedCity.longitude}`;
     setLoadingWeather(true);
     setError("");
 
@@ -199,42 +213,68 @@ export default function Home() {
       if (!response.ok) throw new Error("Weather unavailable");
 
       const data: WeatherData = await response.json();
+      if (requestId !== weatherRequestId.current) return;
       setWeather(data);
+      setWeatherLocation(locationKey);
     } catch {
-      setError("Could not load weather. Please try again.");
+      if (requestId === weatherRequestId.current) {
+        setWeatherLocation(null);
+        setError("Could not load weather. Please try again.");
+      }
     } finally {
-      setLoadingWeather(false);
+      if (requestId === weatherRequestId.current) setLoadingWeather(false);
     }
   }, []);
 
-  const loadPlaces = useCallback(async (
-    selectedCity: City,
-    selectedRadius: number
-  ) => {
-    setLoadingPlaces(true);
-
-    try {
-      const response = await fetch(
-        `/api/places?lat=${selectedCity.latitude}&lon=${selectedCity.longitude}&radius=${selectedRadius}`
-      );
-
-      if (!response.ok) throw new Error("Attractions unavailable");
-
-      const data: Place[] = await response.json();
-      setPlaces(data);
-    } catch {
-      setPlaces([]);
-      console.warn("Attractions are temporarily unavailable.");
-    } finally {
-      setLoadingPlaces(false);
-    }
-  }, []);
-
+  // Read cached attractions immediately, then check the background queue
+  // a bounded number of times. Cancel on a new location, refresh or logout.
   useEffect(() => {
     if (!authReady || !isAuthenticated) return;
     void loadWeather(city);
-    void loadPlaces(city, radius);
-  }, [city, radius, loadWeather, loadPlaces, authReady, isAuthenticated]);
+    return () => { weatherRequestId.current += 1; };
+  }, [city, loadWeather, authReady, isAuthenticated]);
+
+  useEffect(() => {
+    if (!authReady || !isAuthenticated) return;
+    const controller = new AbortController();
+    let poll: ReturnType<typeof setTimeout> | undefined;
+    let attempts = 0;
+    setPlaces([]);
+    setLoadingPlaces(true);
+    setPlaceDiscovery("pending");
+
+    const run = async () => {
+      try {
+        const response = await fetch(
+          `/api/places?lat=${city.latitude}&lon=${city.longitude}&radius=${radius}`,
+          { signal: controller.signal, cache: "no-store" }
+        );
+        if (!response.ok) throw new Error("Attractions unavailable");
+        const data: Place[] = await response.json();
+        if (!Array.isArray(data)) throw new Error("Invalid attractions response");
+        if (controller.signal.aborted) return;
+        const discovery = response.headers.get("X-Attractions-Discovery") ?? "complete";
+        setPlaces(data);
+        setPlaceDiscovery(discovery);
+        setLoadingPlaces(false);
+        if (discovery === "pending" && ++attempts < 9) {
+          poll = setTimeout(run, 30000);
+        } else if (discovery === "pending") {
+          setPlaceDiscovery("waiting");
+        }
+      } catch {
+        if (!controller.signal.aborted) {
+          setPlaceDiscovery("delayed");
+          setLoadingPlaces(false);
+        }
+      }
+    };
+    void run();
+    return () => {
+      controller.abort();
+      if (poll) clearTimeout(poll);
+    };
+  }, [city, radius, authReady, isAuthenticated, placesRefresh]);
 
   useEffect(() => {
     try {
@@ -377,17 +417,23 @@ const useMyLocation = () => {
     [weather]
   );
 
+  const rankingWeather = weatherLocation === `${city.latitude}:${city.longitude}` ? weather : null;
+  const rankingContext = useMemo(() => ({ preferences: travelInterests, weather: rankingWeather }), [travelInterests, rankingWeather]);
   const filteredPlaces = useMemo(() => {
     let result = [...places];
 
     if (category !== "all") {
-      result = result.filter((place) =>
-        place.category.toLowerCase().includes(category)
-      );
+      result = result.filter((place) => {
+        const kind = place.category.toLowerCase();
+        if (category === "attraction") return ["attraction", "historic", "temple", "religious", "landmark", "beach", "nature", "zoo", "theme_park", "sports"].some(value => kind.includes(value));
+        if (category === "monument") return kind.includes("monument") || kind.includes("historic");
+        if (category === "park") return kind.includes("park");
+        return kind.includes(category);
+      });
     }
 
-    return result.sort((a, b) => a.distance - b.distance);
-  }, [places, category]);
+    return rankAttractions(result, attractionSort, rankingContext);
+  }, [places, category, attractionSort, rankingContext]);
 
   const savedPlaces = places.filter((place) => saved.includes(place.id));
 
@@ -651,7 +697,7 @@ const useMyLocation = () => {
                 className="refresh-button"
                 onClick={() => {
                   void loadWeather(city);
-                  void loadPlaces(city, radius);
+                  setPlacesRefresh(n => n + 1);
                 }}
               >
                 <RefreshCw size={16} /> Refresh
@@ -752,6 +798,12 @@ const useMyLocation = () => {
                   <p className="muted">
                     Showing nearby places around {city.name}.
                   </p>
+                  {!loadingPlaces && placeDiscovery === "pending" && (
+                    <small className="muted" role="status">Discovering more attractions in the background…</small>
+                  )}
+                  {!loadingPlaces && (placeDiscovery === "delayed" || placeDiscovery === "waiting") && (
+                    <small className="muted" role="status">More attractions may take a little time to appear. Refresh later for updates.</small>
+                  )}
                 </div>
                 <div className="radius-control">
                   {[5, 10, 20, 30].map((value) => (
@@ -766,6 +818,7 @@ const useMyLocation = () => {
                 </div>
               </div>
 
+              <div className="attraction-toolbar">
               <div className="filter-row">
                 {[
                   ["all", "All places"],
@@ -784,24 +837,38 @@ const useMyLocation = () => {
                   </button>
                 ))}
               </div>
+              <label className="attraction-sort">
+                <span>Sort by</span>
+                <select value={attractionSort} onChange={e => setAttractionSort(e.target.value === "nearest" ? "nearest" : "recommended")}>
+                  <option value="recommended">Recommended</option>
+                  <option value="nearest">Nearest first</option>
+                </select>
+              </label>
+              </div>
 
               <div className="place-layout">
-                  <div className="place-list" key={`${city.latitude}:${city.longitude}:${radius}:${category}`} tabIndex={0} role="region" aria-label="Nearby attractions, scroll for more results">
+                  <div className="place-list" key={`${city.latitude}:${city.longitude}:${radius}:${category}:${attractionSort}`} tabIndex={0} role="region" aria-label="Nearby attractions, scroll for more results">
                     {loadingPlaces && <div className="loading-card">Finding nearby attractions...</div>}
                     {!loadingPlaces && filteredPlaces.length === 0 && (
                       <p className="muted">
-                        No attractions found in this radius. Try a larger
-                        search radius.
+                        {places.length ? "No places match this category. Try another filter." :
+                          placeDiscovery === "pending" ? "Discovering named attractions near this location…" :
+                          placeDiscovery === "delayed" || placeDiscovery === "waiting" ? "No cached attractions available yet." :
+                          "No named attractions found in this radius. Try a larger radius."}
                       </p>
                     )}
 
-                    {!loadingPlaces && filteredPlaces.map((place) => (
+                    {!loadingPlaces && filteredPlaces.map((place) => {
+                      const reason = attractionSort === "recommended" ? attractionScore(place, rankingContext).reason :
+                        qualityReview(place) ? "Check place details" : null;
+                      return (
                       <article className="place-card" key={place.id}>
                         <div className="place-icon">📍</div>
                         <div className="place-info">
                           <h3>{place.name}</h3>
                           <p>{place.category.replaceAll("_", " ")}</p>
                           <small>{place.distance} km away</small>
+                          {reason && <small className="attraction-reason">{reason}</small>}
                           <div className="place-actions">
                             <button onClick={() => openDirections(place)}>
                               <Navigation size={14} /> Directions
@@ -825,7 +892,8 @@ const useMyLocation = () => {
                           </div>
                         </div>
                       </article>
-                    ))}
+                      );
+                    })}
                   </div>
 
                   <div className="map-panel">
@@ -1010,8 +1078,7 @@ const useMyLocation = () => {
             <strong>Mausam & Miles</strong>
           </div>
           <p>
-            Weather data: Open-Meteo. Map and attraction data:
-            OpenStreetMap contributors.
+            Weather data: Open-Meteo. Attraction discovery: <a href="https://www.geoapify.com/" target="_blank" rel="noopener noreferrer">Geoapify</a> and <a href="https://en.wikipedia.org/" target="_blank" rel="noopener noreferrer">Wikipedia</a>. Map data © <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener noreferrer">OpenStreetMap contributors</a>.
           </p>
           <p>Explore responsibly. Check local conditions before travelling.</p>
         </footer>

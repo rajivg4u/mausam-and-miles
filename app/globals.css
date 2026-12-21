@@ -2509,3 +2509,48 @@ a {
 
 /* Cumulative journey timeline */
 .journey-event{grid-template-columns:36px minmax(0,1fr);align-items:start;gap:10px;border-left:1px solid #e6ece8!important}.journey-timeline-copy{display:grid;gap:4px;min-width:0}.journey-timeline-icon{display:grid;place-items:center;width:34px;height:34px;border-radius:50%;background:#e8f3ed;color:#176b64}.journey-event.break .journey-timeline-icon{background:#fff3df;color:#b77b32;border:1px dashed #b77b32}.journey-event.destination .journey-timeline-icon{background:#e8efff;color:#2563eb}.journey-event.overnight .journey-timeline-icon{background:#eee8f7;color:#7656a8}.journey-event.attraction .journey-timeline-icon{background:#e4f4f5;color:#168a96}.journey-event.fuel .journey-timeline-icon{background:#edf0f2;color:#71818a}.journey-schedule-summary{display:grid;gap:6px;padding:12px;background:#e8f3ed;border-radius:8px}.journey-schedule-summary p{margin:0}
+
+
+/* V4.3.4.3.2.2.7.1 — attraction ordering; preserve the existing list/map layout. */
+.attraction-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  column-gap: 14px;
+  row-gap: 10px;
+  margin: 16px 0 20px;
+}
+.attraction-toolbar .filter-row { margin: 0; }
+.attraction-sort {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 700;
+}
+.attraction-sort select {
+  font: inherit;
+  background: white;
+  color: var(--ink);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 9px 10px;
+  min-height: 34px;
+  max-width: 100%;
+}
+.attraction-sort select:focus-visible {
+  outline: 2px solid var(--primary);
+  outline-offset: 2px;
+}
+.place-info .attraction-reason {
+  display: block;
+  margin-top: 4px;
+  font-size: 11px;
+  line-height: 1.35;
+}
+@media (max-width: 650px) {
+  .attraction-toolbar { align-items: flex-start; }
+}

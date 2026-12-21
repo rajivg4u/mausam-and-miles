@@ -18,9 +18,9 @@ function dbClient() {
 }
 
 type DB = ReturnType<typeof dbClient>;
-function jsonPlaces(places: Place[]) {
+function jsonPlaces(places: Place[], discovery: string) {
   return NextResponse.json(places, {
-    headers: { "Cache-Control": "private, no-store" },
+    headers: { "Cache-Control": "private, no-store", "X-Attractions-Discovery": discovery },
   });
 }
 async function nearby(db: DB, lat: number, lon: number, radius: number): Promise<Place[]> {
@@ -48,9 +48,9 @@ export async function GET(request: NextRequest) {
   try {
     const db = dbClient();
     const places = await nearby(db, lat, lon, radiusKm);
-    const { error: queueError } = await db.rpc("enqueue_attraction_tiles", { p_lat: lat, p_lon: lon, p_radius_km: radiusKm });
+    const { data: discovery, error: queueError } = await db.rpc("enqueue_geoapify_attractions", { p_lat: lat, p_lon: lon, p_radius_km: radiusKm });
     if (queueError) console.warn("Attraction queue unavailable:", queueError.message);
-    return jsonPlaces(places);
+    return jsonPlaces(places, queueError || typeof discovery !== "string" ? "delayed" : discovery);
   } catch (error) {
     console.error("Attractions database error:", error);
     return NextResponse.json({ error: "Nearby attractions are temporarily unavailable." }, { status: 503 });
