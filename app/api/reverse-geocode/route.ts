@@ -2,6 +2,14 @@ import { requireApiUser } from "@/lib/supabase/require-user";
 
 import { NextRequest, NextResponse } from "next/server";
 
+// Ignore blanks/non-string address fields without exposing a street or house name.
+function firstName(...values: unknown[]): string {
+  for (const value of values) {
+    if (typeof value === "string" && value.trim()) return value.trim();
+  }
+  return "";
+}
+
 export async function GET(request: NextRequest) {
   const denied = await requireApiUser("reverse-geocode");
   if (denied) return denied;
@@ -35,7 +43,8 @@ export async function GET(request: NextRequest) {
       lon: String(lon),
       format: "json",
       addressdetails: "1",
-      zoom: "14",
+      zoom: "18",
+      layer: "address",
       "accept-language": "en",
     }).toString();
 
@@ -54,25 +63,28 @@ export async function GET(request: NextRequest) {
     const data = await response.json();
     const address = data.address ?? {};
 
-    const locality =
-      address.suburb ||
-      address.neighbourhood ||
-      address.city_district ||
-      address.city ||
-      address.town ||
-      address.village ||
-      address.county ||
-      address.state_district;
+    // Prefer the most specific named locality supplied by the provider;
+    // a suburb can contain several different neighbourhoods or quarters.
+    const locality = firstName(
+      address.neighbourhood,
+      address.quarter,
+      address.suburb,
+      address.city_district,
+      address.city,
+      address.town,
+      address.village,
+      address.hamlet,
+      address.municipality,
+      address.county,
+      address.state_district
+    );
 
-    const city =
-      address.city ||
-      address.town ||
-      address.village ||
-      address.county;
-
+    const city = firstName(
+      address.city, address.town, address.village, address.hamlet,
+      address.municipality, address.county
+    );
     const name = locality || city || "Current location";
-
-    const region = [city, address.state]
+    const region = [city, firstName(address.state)]
       .filter(
         (value, index, values) =>
           value && value !== name && values.indexOf(value) === index
@@ -82,7 +94,7 @@ export async function GET(request: NextRequest) {
     return NextResponse.json({
       name,
       state: region,
-      country: address.country || "",
+      country: firstName(address.country),
       latitude: lat,
       longitude: lon,
     });
