@@ -1,31 +1,20 @@
 "use client";
 import { useEffect, useRef, useState } from "react";
 import type { City } from "@/lib/types";
+import { useCitySearch } from "@/lib/use-city-search";
 import type { JourneyDraft, JourneyStop, StopPurpose, JourneyResult, ReturnMode } from "@/lib/journey-types";
 
 function PlaceInput({ label, value, onChange }: { label: string; value: City | null; onChange: (city: City | null) => void }) {
   const [query, setQuery] = useState(value?.name ?? "");
-  const [results, setResults] = useState<City[]>([]);
-  const [status, setStatus] = useState("");
+  const { results, status: searchState, clear } = useCitySearch(query, !value);
+  const status = searchState === "loading" ? "Searching…" :
+    searchState === "error" ? "Search unavailable. Please try again." :
+    searchState === "done" && results.length === 0 ? "No matching places." : "";
   useEffect(() => { if (value) setQuery(value.name); }, [value]);
-  useEffect(() => {
-    if (value || query.trim().length < 2) return;
-    const controller = new AbortController();
-    const timer = window.setTimeout(async () => {
-      setStatus("Searching…");
-      try {
-        const response = await fetch(`/api/geocode?q=${encodeURIComponent(query.trim())}`, { signal: controller.signal });
-        if (!response.ok) throw new Error();
-        const cities: City[] = await response.json();
-        if (!controller.signal.aborted) { setResults(cities); setStatus(cities.length ? "" : "No matching places."); }
-      } catch { if (!controller.signal.aborted) setStatus("Search unavailable. Please try again."); }
-    }, 350);
-    return () => { window.clearTimeout(timer); controller.abort(); };
-  }, [query, value]);
-  return <div className="journey-field"><label>{label}<input value={query} autoComplete="off" placeholder="Search a city or town" onChange={e => { setQuery(e.target.value); onChange(null); setResults([]); setStatus(""); }} onKeyDown={e => { if (e.key === "Escape") setResults([]); }} /></label>
+  return <div className="journey-field"><label>{label}<input value={query} autoComplete="off" placeholder="Search a city or town" onChange={e => { setQuery(e.target.value); onChange(null); }} onKeyDown={e => { if (e.key === "Escape") clear(); }} /></label>
     {value && <small>{[value.state, value.country].filter(Boolean).join(", ")}</small>}
     {!value && status && <small role="status">{status}</small>}
-    {!value && results.length > 0 && <div className="journey-results">{results.map(c => <button type="button" key={`${c.latitude},${c.longitude}`} onClick={() => { onChange(c); setQuery(c.name); setResults([]); setStatus(""); }}>{[c.name,c.state,c.country].filter(Boolean).join(", ")}</button>)}</div>}
+    {!value && results.length > 0 && <div className="journey-results">{results.map(c => <button type="button" key={`${c.latitude},${c.longitude}`} onClick={() => { onChange(c); setQuery(c.name); clear(); }}>{[c.name,c.state,c.country].filter(Boolean).join(", ")}</button>)}</div>}
   </div>;
 }
 const purposes: Record<StopPurpose,string> = {break:"Short break",food:"Food break",sightseeing:"Sightseeing",overnight:"Overnight stay",fuel:"Fuel stop",charging:"EV charging"};

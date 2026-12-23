@@ -12,14 +12,21 @@ async function discover(lat:number,lon:number,category:string):Promise<{places:P
  const secret=process.env.SUPABASE_SERVICE_ROLE_KEY;
  if(!secret)return {places:[],partial:true};
  const db=adminClient(process.env.NEXT_PUBLIC_SUPABASE_URL!,secret,{auth:{persistSession:false,autoRefreshToken:false}});
- const {error:enqueueError}=await db.from('nearby_discovery_cache').upsert({cache_key:key},{onConflict:'cache_key',ignoreDuplicates:true});
- if(enqueueError){console.error('Nearby enqueue',enqueueError.code);return {places:[],partial:true};}
+ // Read first: the existing worker already handles stale or pending rows.
  const {data:hit,error}=await db.from('nearby_discovery_cache').select('places,fetched_at,last_error').eq('cache_key',key).maybeSingle();
  if(error){console.error('Nearby cache read',error.code);return {places:[],partial:true};}
- return {places:Array.isArray(hit?.places)?hit.places:[],partial:!hit?.fetched_at||!!hit.last_error||Date.now()-Date.parse(hit.fetched_at)>=7*86400000};
+ if(hit)return {places:Array.isArray(hit.places)?hit.places:[],partial:!hit.fetched_at||!!hit.last_error||Date.now()-Date.parse(hit.fetched_at)>=7*86400000};
+ // Only a previously unseen key needs an upsert; conflicts remain harmless.
+ const {error:enqueueError}=await db.from('nearby_discovery_cache').upsert({cache_key:key},{onConflict:'cache_key',ignoreDuplicates:true});
+ if(enqueueError)console.error('Nearby enqueue',enqueueError.code);
+ return {places:[],partial:true};
 }
 export async function GET(request:NextRequest){
- const db=await createClient();const {data:{user},error}=await db.auth.getUser();if(error||!user)return reply({error:'Authentication required'},401);
+ const db=await createClient().catch(()=>null);
+ if(!db)return reply({error:'Authentication unavailable'},503);
+ const auth=await db.auth.getUser().catch(()=>null);
+ if(!auth)return reply({error:'Authentication unavailable'},503);
+ const {data:{user},error}=auth;if(error||!user)return reply({error:'Authentication required'},401);
  const p=request.nextUrl.searchParams;const lat=Number(p.get('lat')),lon=Number(p.get('lon')),category=p.get('category')??'';
  if(!p.get('lat')||!p.get('lon')||!Number.isFinite(lat)||!Number.isFinite(lon)||lat<6||lat>38||lon<68||lon>98||!['breakfast','lunch','dinner','tea_coffee','rest'].includes(category))return reply({error:'Invalid search location or category'},400);
  const denied=await checkApiRateLimit(user.id,'nearby-recommendations');if(denied)return denied;

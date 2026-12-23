@@ -13,6 +13,8 @@ import StopRecommendations from "@/components/StopRecommendations";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { createClient } from "@/lib/supabase/client";
+import { useCitySearch } from "@/lib/use-city-search";
+import { clearCitySearchCache } from "@/lib/city-search-cache";
 import {
   useCallback,
   useEffect,
@@ -70,9 +72,6 @@ export default function Home() {
   const router = useRouter();
   const [city, setCity] = useState<City>(DEFAULT_CITY);
   const [search, setSearch] = useState("");
-  const [searchResults, setSearchResults] = useState<City[]>([]);
-  const searchRequestId = useRef(0);
-  const [searchingCities, setSearchingCities] = useState(false);
   const [weather, setWeather] = useState<WeatherData | null>(null);
   const [weatherLocation, setWeatherLocation] = useState<string | null>(null);
   const weatherRequestId = useRef(0);
@@ -135,6 +134,9 @@ export default function Home() {
   const [isAuthenticated, setIsAuthenticated] = useState(false);
   const [authReady, setAuthReady] = useState(false);
   const [loggingOut, setLoggingOut] = useState(false);
+  const citySearch = useCitySearch(search, authReady && isAuthenticated && heroMode === "explore");
+  const { results: searchResults, clear: clearSearch, searchNow } = citySearch;
+  const searchingCities = citySearch.status === "loading";
 
   useEffect(() => {
     const supabase = createClient();
@@ -187,7 +189,8 @@ export default function Home() {
       setWeather(null);
       setPlaces([]);
       setSearch("");
-      setSearchResults([]);
+      clearSearch();
+      clearCitySearchCache();
       setTab("discover");
       router.refresh();
     } catch {
@@ -330,52 +333,8 @@ export default function Home() {
     });
   };
 
-  const searchCities = useCallback(async (query: string) => {
-    const term = query.trim();
-    const requestId = ++searchRequestId.current;
-
-    if (term.length < 2) {
-      setSearchResults([]);
-      setSearchingCities(false);
-      return;
-    }
-
-    setSearchingCities(true);
-    try {
-      const response = await fetch(
-        `/api/geocode?q=${encodeURIComponent(term)}`
-      );
-      if (!response.ok) throw new Error("City search unavailable");
-      const data: City[] = await response.json();
-      if (requestId === searchRequestId.current) {
-        setSearchResults(data);
-      }
-    } catch {
-      if (requestId === searchRequestId.current) {
-        setSearchResults([]);
-      }
-    } finally {
-      if (requestId === searchRequestId.current) {
-        setSearchingCities(false);
-      }
-    }
-  }, []);
-
-  useEffect(() => {
-    if (!authReady || !isAuthenticated || search.trim().length < 2) {
-      searchRequestId.current += 1;
-      setSearchResults([]);
-      setSearchingCities(false);
-      return;
-    }
-    const timer = window.setTimeout(() => {
-      void searchCities(search);
-    }, 300);
-    return () => window.clearTimeout(timer);
-  }, [search, searchCities, authReady, isAuthenticated]);
-
   const selectCity = (selected: City) => {
-    searchRequestId.current += 1;
+    clearSearch();
     setCity({
       name: selected.name,
       country: selected.country,
@@ -383,7 +342,6 @@ export default function Home() {
       longitude: selected.longitude
     });
     setSearch("");
-    setSearchResults([]);
     setTab("discover");
   };
 
@@ -431,7 +389,7 @@ const useMyLocation = () => {
       }
 
       setSearch("");
-      setSearchResults([]);
+      clearSearch();
       setTab("discover");
     },
     () => {
@@ -616,16 +574,14 @@ const useMyLocation = () => {
                   onClick={() => { if (authReady && !isAuthenticated) router.push("/login?next=%2F"); }}
                   onChange={(event) => {
                     setSearch(event.target.value);
-                    setSearchResults([]);
-                    searchRequestId.current += 1;
                   }}
                   onKeyDown={(event) => {
                     if (event.key === "Enter") {
                       event.preventDefault();
-                      if (requireLogin()) void searchCities(search);
+                      if (requireLogin()) searchNow();
                     }
                     if (event.key === "Escape") {
-                      setSearchResults([]);
+                      clearSearch();
                     }
                   }}
                   placeholder="Search a City, Town or Place..."
@@ -636,7 +592,7 @@ const useMyLocation = () => {
                   role="combobox"
                   autoComplete="off"
                 />
-                <button type="button" onClick={() => { if (requireLogin()) void searchCities(search); }}>
+                <button type="button" onClick={() => { if (requireLogin()) searchNow(); }}>
                   Search
                 </button>
               </div>
