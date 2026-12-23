@@ -1,4 +1,5 @@
 import { requireApiUser } from "@/lib/supabase/require-user";
+import { createServerTiming } from "@/lib/server-timing";
 import { NextRequest, NextResponse } from "next/server";
 import { createClient } from "@supabase/supabase-js";
 
@@ -67,7 +68,8 @@ async function enqueue(db: DB, lat: number, lon: number, radius: number): Promis
 }
 
 export async function GET(request: NextRequest) {
-  const denied = await requireApiUser("places");
+  const timing = createServerTiming();
+  const denied = await requireApiUser("places", timing);
   if (denied) return denied;
   const params = request.nextUrl.searchParams;
   const latRaw = params.get("lat");
@@ -78,17 +80,17 @@ export async function GET(request: NextRequest) {
   if (!Number.isFinite(lat) || lat < -90 || lat > 90 ||
       !Number.isFinite(lon) || lon < -180 || lon > 180 ||
       ![5, 10, 20, 30].includes(radiusKm)) {
-    return NextResponse.json({ error: "Invalid location or search radius." }, { status: 400 });
+    return timing.finish(NextResponse.json({ error: "Invalid location or search radius." }, { status: 400 }));
   }
   try {
     const db = dbClient();
-    const discovery = await enqueue(db, lat, lon, radiusKm);
+    const discovery = await timing.measure("discovery", () => enqueue(db, lat, lon, radiusKm));
     // Read places AFTER checking the queue; if a worker marked discovery
     // complete, the corresponding committed places are included in this read.
-    const places = await nearby(db, lat, lon, radiusKm);
-    return jsonPlaces(places, discovery);
+    const places = await timing.measure("attractions", () => nearby(db, lat, lon, radiusKm));
+    return timing.finish(jsonPlaces(places, discovery));
   } catch {
     console.error("Attractions database unavailable");
-    return NextResponse.json({ error: "Nearby attractions are temporarily unavailable." }, { status: 503 });
+    return timing.finish(NextResponse.json({ error: "Nearby attractions are temporarily unavailable." }, { status: 503 }));
   }
 }

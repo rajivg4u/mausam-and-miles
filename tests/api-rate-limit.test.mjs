@@ -18,6 +18,7 @@ function load(path, imports, env={}) {
   const require=name=>{
     if(name==='server-only')return {};
     if(name==='next/server')return {NextResponse:{json}};
+    if(name==='@/lib/server-timing')return load('lib/server-timing.ts',{},env);
     if(Object.hasOwn(imports,name))return imports[name];
     throw new Error('Unexpected import: '+name);
   };

@@ -5,6 +5,10 @@ import {test} from 'node:test';
 import ts from 'typescript';
 const source=readFileSync(new URL('../app/api/places/route.ts',import.meta.url),'utf8');
 const code=ts.transpileModule(source,{compilerOptions:{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.CommonJS}}).outputText;
+const timingSource=readFileSync(new URL('../lib/server-timing.ts',import.meta.url),'utf8');
+const timingCode=ts.transpileModule(timingSource,{compilerOptions:{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.CommonJS}}).outputText;
+const timingExports={};
+new Function('exports',timingCode)(timingExports);
 const request={nextUrl:new URL('https://example.invalid/api/places?lat=16.30&lon=80.46&radius=10')};
 function route(queueReply,legacyReply=null,denial=null){
  const calls=[];
@@ -12,6 +16,7 @@ function route(queueReply,legacyReply=null,denial=null){
  const json=(body,options={})=>new Response(JSON.stringify(body),options);
  const require=name=>{
   if(name==='next/server')return {NextResponse:{json}};
+  if(name==='@/lib/server-timing')return timingExports;
   if(name==='@/lib/supabase/require-user')return {requireApiUser:async scope=>{assert.equal(scope,'places');return denial;}};
   if(name==='@supabase/supabase-js')return {createClient:()=>({rpc:async(name,args)=>{
    calls.push({name,args});

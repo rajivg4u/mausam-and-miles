@@ -43,7 +43,8 @@ export async function middleware(request: NextRequest) {
   // Route handlers can write refreshed session cookies themselves.
   // All other paths/methods keep the existing middleware protection.
   if (request.method === "GET" &&
-      (pathname === "/api/geocode" || pathname === "/api/recommendations/nearby")) {
+      (pathname === "/api/geocode" || pathname === "/api/recommendations/nearby" ||
+       pathname === "/api/weather" || pathname === "/api/places")) {
     const response = NextResponse.next({ request });
     response.headers.set("Cache-Control", "private, no-store");
     return response;

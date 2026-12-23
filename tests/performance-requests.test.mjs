@@ -51,23 +51,25 @@ test('only the measured exact GET endpoints skip redundant middleware auth; all 
     '@supabase/ssr': { createServerClient: () => ({ auth: { getUser: async () => { calls++; return { data: { user: { id: ID } } }; } } }) }
   });
   const request = (pathname, method) => ({ method, nextUrl: new URL('https://example.invalid' + pathname), cookies: { getAll: () => [] } });
-  for (const path of ['/api/geocode','/api/recommendations/nearby']) {
+  for (const path of ['/api/geocode','/api/recommendations/nearby','/api/weather','/api/places']) {
     const r = await middleware(request(path, 'GET'));
     assert.equal(r.headers.get('Cache-Control'), 'private, no-store');
     assert.equal(calls, 0);
   }
-  for (const [path, method] of [['/api/weather','GET'], ['/api/geocode','POST'], ['/api/geocode/anything','GET'], ['/api/recommendations','POST']]) {
+  for (const [path, method] of [['/api/reverse-geocode','GET'], ['/api/geocode','POST'], ['/api/geocode/anything','GET'], ['/api/recommendations','POST'], ['/api/weather','HEAD'], ['/api/places','POST'], ['/api/weather/anything','GET'], ['/api/places/anything','GET'], ['/','GET'], ['/api/journey/weather','POST']]) {
     await middleware(request(path, method));
   }
-  assert.equal(calls, 4);
+  assert.equal(calls, 10);
 });
 
 test('missing auth configuration still denies measured endpoints in middleware', async () => {
   const { middleware } = load('middleware.ts', {
     '@supabase/ssr': { createServerClient: () => { throw Error('auth called without config'); } }
   }, {});
-  const r = await middleware({ method: 'GET', nextUrl: new URL('https://example.invalid/api/geocode') });
-  assert.equal(r.status, 503);
+  for (const path of ['/api/geocode','/api/recommendations/nearby','/api/weather','/api/places']) {
+    const r = await middleware({ method: 'GET', nextUrl: new URL('https://example.invalid' + path) });
+    assert.equal(r.status, 503);
+  }
 });
 
 function nearbyHandler({ hit, own = [], authorized = true, limiter = null }) {

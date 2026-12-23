@@ -1,10 +1,12 @@
 import { requireApiUser } from "@/lib/supabase/require-user";
+import { createServerTiming } from "@/lib/server-timing";
 
 
 import { NextRequest, NextResponse } from "next/server";
 
 export async function GET(request: NextRequest) {
-  const denied = await requireApiUser("weather");
+  const timing = createServerTiming();
+  const denied = await requireApiUser("weather", timing);
   if (denied) return denied;
   const { searchParams } = new URL(request.url);
 
@@ -12,10 +14,10 @@ export async function GET(request: NextRequest) {
   const longitude = Number(searchParams.get("lon"));
 
   if (!Number.isFinite(latitude) || !Number.isFinite(longitude)) {
-    return NextResponse.json(
+    return timing.finish(NextResponse.json(
       { error: "Valid latitude and longitude are required." },
       { status: 400 }
-    );
+    ));
   }
 
   try {
@@ -47,15 +49,13 @@ export async function GET(request: NextRequest) {
       forecast_days: "7"
     }).toString();
 
-    const response = await fetch(url.toString(), {
-      next: { revalidate: 900 }
+    const data = await timing.measure("forecast", async () => {
+      const response = await fetch(url.toString(), {
+        next: { revalidate: 900 }
+      });
+      if (!response.ok) throw new Error("Weather provider unavailable");
+      return response.json();
     });
-
-    if (!response.ok) {
-      throw new Error("Weather provider unavailable");
-    }
-
-    const data = await response.json();
 
     const weather = {
       current: {
@@ -85,12 +85,12 @@ export async function GET(request: NextRequest) {
       )
     };
 
-    return NextResponse.json(weather);
+    return timing.finish(NextResponse.json(weather));
   } catch {
-    return NextResponse.json(
+    return timing.finish(NextResponse.json(
       { error: "Unable to retrieve weather information." },
       { status: 502 }
-    );
+    ));
   }
 }
 
