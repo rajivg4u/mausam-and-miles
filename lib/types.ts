@@ -46,6 +46,9 @@ export type Place = {
 export interface City {
   name: string;
   state?: string;
+  // Original provider spellings, when an Indian display name was normalised.
+  sourceName?: string;
+  sourceState?: string;
   country: string;
   latitude: number;
   longitude: number;

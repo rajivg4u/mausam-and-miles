@@ -13,8 +13,9 @@ import StopRecommendations from "@/components/StopRecommendations";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { createClient } from "@/lib/supabase/client";
-import { useCitySearch } from "@/lib/use-city-search";
+import { useExploreCitySearch } from "@/lib/use-explore-city-search";
 import { clearCitySearchCache } from "@/lib/city-search-cache";
+import { toDisplayCity } from "@/lib/city-display";
 import {
   useCallback,
   useEffect,
@@ -71,7 +72,6 @@ function journeyTime(value:string){return new Date(value).toLocaleTimeString("en
 export default function Home() {
   const router = useRouter();
   const [city, setCity] = useState<City>(DEFAULT_CITY);
-  const [search, setSearch] = useState("");
   const [weather, setWeather] = useState<WeatherData | null>(null);
   const [weatherLocation, setWeatherLocation] = useState<string | null>(null);
   const weatherRequestId = useRef(0);
@@ -134,8 +134,9 @@ export default function Home() {
   const [isAuthenticated, setIsAuthenticated] = useState(false);
   const [authReady, setAuthReady] = useState(false);
   const [loggingOut, setLoggingOut] = useState(false);
-  const citySearch = useCitySearch(search, authReady && isAuthenticated && heroMode === "explore");
-  const { results: searchResults, clear: clearSearch, searchNow } = citySearch;
+  const citySearch = useExploreCitySearch(authReady && isAuthenticated && heroMode === "explore");
+  const { results: searchResults, reset: resetCitySearch } = citySearch;
+  const citySearchInput = useRef<HTMLInputElement>(null);
   const searchingCities = citySearch.status === "loading";
 
   useEffect(() => {
@@ -188,8 +189,7 @@ export default function Home() {
       setWeatherLocation(null);
       setWeather(null);
       setPlaces([]);
-      setSearch("");
-      clearSearch();
+      resetCitySearch();
       clearCitySearchCache();
       setTab("discover");
       router.refresh();
@@ -334,20 +334,14 @@ export default function Home() {
   };
 
   const selectCity = (selected: City) => {
-    clearSearch();
-    setCity({
-      name: selected.name,
-      country: selected.country,
-      latitude: selected.latitude,
-      longitude: selected.longitude
-    });
-    setSearch("");
+    setCity({ ...selected });
     setTab("discover");
   };
 
   
 const useMyLocation = () => {
   if (!requireLogin()) return;
+  resetCitySearch();
   if (!navigator.geolocation) {
     setError("Location is not supported by this browser.");
     return;
@@ -369,9 +363,11 @@ const useMyLocation = () => {
           throw new Error("Unable to identify location");
         }
 
-        const location = await response.json();
+        const location = toDisplayCity(await response.json() as City);
 
         setCity({
+          ...(location.sourceName ? { sourceName: location.sourceName } : {}),
+          ...(location.sourceState ? { sourceState: location.sourceState } : {}),
           name: location.state
             ? `${location.name}, ${location.state}`
             : location.name,
@@ -388,8 +384,7 @@ const useMyLocation = () => {
         });
       }
 
-      setSearch("");
-      clearSearch();
+      resetCitySearch();
       setTab("discover");
     },
     () => {
@@ -561,27 +556,28 @@ const useMyLocation = () => {
 
           <div className="journey-mode" aria-label="Search mode">
             <button type="button" aria-pressed={heroMode === "explore"} onClick={() => {setHeroMode("explore");setJourneyResult(null);}}>Explore Places</button>
-            <button type="button" aria-pressed={heroMode === "journey" && isAuthenticated} onClick={() => { if (requireLogin()) {setHeroMode("journey");setTab("discover");} }}>Plan a Journey</button>
+            <button type="button" aria-pressed={heroMode === "journey" && isAuthenticated} onClick={() => { if (requireLogin()) {resetCitySearch();setHeroMode("journey");setTab("discover");} }}>Plan a Journey</button>
           </div>
           {heroMode === "journey" && isAuthenticated ? <JourneyPlanner initialOrigin={city} onResult={result=>{setJourneyResult(result);setJourneyDirection("outbound");setDismissed([]);setSelectedEvent(null);setPreferences(DEFAULT_STOP_PREFERENCES);}} /> : <div className="search-area">
             <div className="search-autocomplete">
               <div className="search-box">
                 <Search size={20} />
                 <input
-                  value={isAuthenticated ? search : ""}
+                  ref={citySearchInput}
+                  value={isAuthenticated ? citySearch.query : ""}
                   readOnly={!authReady || !isAuthenticated}
                   onFocus={() => { if (authReady && !isAuthenticated) router.push("/login?next=%2F"); }}
                   onClick={() => { if (authReady && !isAuthenticated) router.push("/login?next=%2F"); }}
                   onChange={(event) => {
-                    setSearch(event.target.value);
+                    citySearch.edit(event.target.value);
                   }}
                   onKeyDown={(event) => {
-                    if (event.key === "Enter") {
+                    if (event.key === "Enter" && !event.nativeEvent.isComposing) {
                       event.preventDefault();
-                      if (requireLogin()) searchNow();
+                      if (requireLogin()) void citySearch.submit(selectCity);
                     }
                     if (event.key === "Escape") {
-                      clearSearch();
+                      citySearch.dismiss();
                     }
                   }}
                   placeholder="Search a City, Town or Place..."
@@ -592,7 +588,7 @@ const useMyLocation = () => {
                   role="combobox"
                   autoComplete="off"
                 />
-                <button type="button" onClick={() => { if (requireLogin()) searchNow(); }}>
+                <button type="button" onClick={() => { if (requireLogin()) void citySearch.submit(selectCity); }}>
                   Search
                 </button>
               </div>
@@ -605,7 +601,7 @@ const useMyLocation = () => {
                       role="option"
                       aria-selected={false}
                       key={`${result.name}-${result.latitude}-${index}`}
-                      onClick={() => selectCity(result)}
+                      onClick={() => { citySearch.choose(result); citySearchInput.current?.focus(); }}
                     >
                       <MapPin size={16} />
                       {result.name}, {result.state ? `${result.state}, ` : ""}
@@ -613,6 +609,9 @@ const useMyLocation = () => {
                     </button>
                   ))}
                 </div>
+              )}
+              {isAuthenticated && citySearch.feedback && (
+                <div className="city-search-feedback" role="status">{citySearch.feedback}</div>
               )}
               {searchingCities && searchResults.length === 0 && (
                 <span className="sr-only" role="status">Searching cities…</span>

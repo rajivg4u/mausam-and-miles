@@ -1,6 +1,7 @@
 "use client";
 import { useEffect, useRef, useState } from "react";
 import type { City } from "@/lib/types";
+import { toDisplayCity } from "@/lib/city-display";
 import { useCitySearch } from "@/lib/use-city-search";
 import type { JourneyDraft, JourneyStop, StopPurpose, JourneyResult, ReturnMode } from "@/lib/journey-types";
 
@@ -90,7 +91,7 @@ export default function JourneyPlanner({ initialOrigin, onResult }: { initialOri
     if (!navigator.geolocation) {setMessage("Location is unavailable on this device.");return;}
     setLocating(true);setMessage("");
     navigator.geolocation.getCurrentPosition(async ({coords})=>{
-      try {const r=await fetch(`/api/reverse-geocode?lat=${coords.latitude}&lon=${coords.longitude}`);if(!r.ok)throw new Error();const c:City=await r.json();if(c.country!=="India")throw new Error();setOrigin(c);setDraft(null);}catch{setMessage("Unable to identify an Indian starting place. Please search manually.");}finally{setLocating(false);}
+      try {const r=await fetch(`/api/reverse-geocode?lat=${coords.latitude}&lon=${coords.longitude}`);if(!r.ok)throw new Error();const c:City=toDisplayCity(await r.json());if(c.country!=="India")throw new Error();setOrigin(c);setDraft(null);}catch{setMessage("Unable to identify an Indian starting place. Please search manually.");}finally{setLocating(false);}
     },()=>{setLocating(false);setMessage("Location permission unavailable. Please search manually.");},{timeout:10000});
   }
   async function calculate(draft:JourneyDraft) {

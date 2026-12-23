@@ -2647,3 +2647,12 @@ a {
     transition: none;
   }
 }
+
+/* V4.4.2.1 - Explicit search confirmation and feedback. */
+.city-search-feedback {
+  margin-top: 8px;
+  font-size: 0.875rem;
+  line-height: 1.4;
+  text-align: left;
+  color: #fff;
+}
