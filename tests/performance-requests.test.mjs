@@ -15,6 +15,7 @@ function load(path, imports = {}, config = env) {
   new Function('exports', 'require', 'process', 'fetch', outputText)(
     exports, name => {
       if (name === 'next/server') return { NextResponse: { json, next } };
+      if (name === '@/lib/server-timing') return load('lib/server-timing.ts');
       if (Object.hasOwn(imports, name)) return imports[name];
       throw Error('Unexpected import: ' + name);
     }, { env: config }, () => { throw Error('Unexpected fetch'); }
@@ -45,7 +46,7 @@ test('city cache capacity and sign-out clear are bounded', () => {
   assert.equal(cache.readCitySearch('city 0', 1002), undefined);
 });
 
-test('only the measured exact GET endpoints skip redundant middleware auth; all others retain it', async () => {
+test('only the measured exact GET and POST endpoints skip redundant middleware auth; all others retain it', async () => {
   let calls = 0;
   const { middleware } = load('middleware.ts', {
     '@supabase/ssr': { createServerClient: () => ({ auth: { getUser: async () => { calls++; return { data: { user: { id: ID } } }; } } }) }
@@ -56,18 +57,23 @@ test('only the measured exact GET endpoints skip redundant middleware auth; all 
     assert.equal(r.headers.get('Cache-Control'), 'private, no-store');
     assert.equal(calls, 0);
   }
-  for (const [path, method] of [['/api/reverse-geocode','GET'], ['/api/geocode','POST'], ['/api/geocode/anything','GET'], ['/api/recommendations','POST'], ['/api/weather','HEAD'], ['/api/places','POST'], ['/api/weather/anything','GET'], ['/api/places/anything','GET'], ['/','GET'], ['/api/journey/weather','POST']]) {
+  for (const path of ['/api/journey/route','/api/journey/weather','/api/recommendations/nearby/batch']) {
+    const r=await middleware(request(path,'POST'));
+    assert.equal(r.headers.get('Cache-Control'),'private, no-store');
+    assert.equal(calls,0);
+  }
+  for (const [path, method] of [['/api/reverse-geocode','GET'], ['/api/geocode','POST'], ['/api/geocode/anything','GET'], ['/api/recommendations','POST'], ['/api/weather','HEAD'], ['/api/places','POST'], ['/api/weather/anything','GET'], ['/api/places/anything','GET'], ['/','GET'], ['/api/journey/weather','GET'], ['/api/journey/route','GET'], ['/api/journey/route/extra','POST'], ['/api/recommendations/nearby/batch','GET'], ['/api/recommendations/nearby/batch/extra','POST']]) {
     await middleware(request(path, method));
   }
-  assert.equal(calls, 10);
+  assert.equal(calls, 14);
 });
 
 test('missing auth configuration still denies measured endpoints in middleware', async () => {
   const { middleware } = load('middleware.ts', {
     '@supabase/ssr': { createServerClient: () => { throw Error('auth called without config'); } }
   }, {});
-  for (const path of ['/api/geocode','/api/recommendations/nearby','/api/weather','/api/places']) {
-    const r = await middleware({ method: 'GET', nextUrl: new URL('https://example.invalid' + path) });
+  for (const [method,path] of [['GET','/api/geocode'],['GET','/api/recommendations/nearby'],['GET','/api/weather'],['GET','/api/places'],['POST','/api/journey/route'],['POST','/api/journey/weather'],['POST','/api/recommendations/nearby/batch']]) {
+    const r = await middleware({ method, nextUrl: new URL('https://example.invalid' + path) });
     assert.equal(r.status, 503);
   }
 });
@@ -98,6 +104,8 @@ test('fresh nearby cache uses one external cache read and no upsert', async () =
   const result = await r.json();
   assert.equal(result.places[0].name, place.name); assert.equal(result.partial, false);
   assert.deepEqual(calls, ['verify', 'quota', 'personal', 'cache-read']);
+  assert.match(r.headers.get('server-timing'),/^auth;dur=\d+, quota;dur=\d+, personal;dur=\d+, nearby;dur=\d+, app;dur=\d+$/);
+  assert.equal(r.headers.get('cache-control'),'private, no-store');
 });
 
 test('new lookup enqueues once; pending and stale rows stay partial without redundant upsert', async () => {

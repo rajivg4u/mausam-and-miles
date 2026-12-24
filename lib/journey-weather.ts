@@ -1,7 +1,8 @@
 import type { JourneyCheckpoint, JourneyRoute, RoutePoint } from './journey-types';
 export type Forecast = { code:number; temperature:number|null; rain:number|null; precipitation:number|null; wind:number|null; visibility:number|null; isDay:boolean };
 export type WeatherSample = JourneyCheckpoint & { forecast:Forecast|null; reason?:"horizon"|"provider" };
-export type WeatherResponse = { samples:WeatherSample[]; partial:boolean };
+export type WeatherIssue = 'transient'|'rate_limited'|'unavailable';
+export type WeatherResponse = { samples:WeatherSample[]; partial:boolean; issue?:WeatherIssue };
 export function condition(f:Forecast|null) {
   if(!f)return {color:'#aab5bd',icon:'?',label:'Forecast unavailable'};
   if(f.code>=95)return {color:'#842b52',icon:'⛈️',label:'Thunderstorm'};
@@ -51,31 +52,97 @@ export function sampledRoute(route:JourneyRoute,samples:WeatherSample[]):Journey
   const extra=(route.adaptiveCandidates??[]).filter(c=>keys.has(sampleKey(c)));
   return {...route,checkpoints:[...route.checkpoints,...extra].sort((a,b)=>a.distanceKm-b.distanceKm||Date.parse(a.arrival)-Date.parse(b.arrival))};
 }
-export async function loadJourneyWeather(routes:JourneyRoute[],signal:AbortSignal):Promise<WeatherResponse>{
+const BATCH_SIZE=200, RECOVERY_DELAY_MS=1200;
+function inForecastWindow(p:JourneyCheckpoint){
+  const today=Math.floor(Date.now()/86400000)*86400000,t=Date.parse(p.arrival);
+  return t>=today&&t<today+16*86400000;
+}
+function missingSample(p:JourneyCheckpoint):WeatherSample{
+  return {...p,forecast:null,reason:inForecastWindow(p)?'provider':'horizon'};
+}
+function issuePriority(issue:WeatherIssue|undefined){
+  return issue==='rate_limited'?3:issue==='unavailable'?2:issue==='transient'?1:0;
+}
+function combinedIssue(a:WeatherIssue|undefined,b:WeatherIssue|undefined){
+  return issuePriority(a)>=issuePriority(b)?a:b;
+}
+function responseFrom(samples:WeatherSample[],issue?:WeatherIssue):WeatherResponse{
+  const partial=samples.some(s=>!s.forecast&&s.reason==='provider');
+  return {samples,partial,...(partial?{issue:issue??'transient'}:{})};
+}
+function delayRecovery(signal:AbortSignal){
+  return new Promise<void>((resolve,reject)=>{
+    if(signal.aborted){reject(new DOMException('Aborted','AbortError'));return;}
+    const stop=()=>{clearTimeout(timer);signal.removeEventListener('abort',stop);reject(new DOMException('Aborted','AbortError'));};
+    const timer=setTimeout(()=>{signal.removeEventListener('abort',stop);resolve();},RECOVERY_DELAY_MS);
+    signal.addEventListener('abort',stop,{once:true});
+  });
+}
+export async function loadJourneyWeather(routes:JourneyRoute[],signal:AbortSignal,onProgress?:(data:WeatherResponse)=>void):Promise<WeatherResponse>{
+  // At most ONE automatic recovery request per load (baseline or refinement),
+  // targeting only missing eligible checkpoints. Never retry rate-limit or
+  // non-recoverable failures or out-of-window checkpoints automatically.
+  let recoveryUsed=false;
+  async function readBatch(batch:JourneyCheckpoint[]):Promise<WeatherResponse>{
+    if(signal.aborted)throw new DOMException('Aborted','AbortError');
+    try{
+      const r=await fetch('/api/journey/weather',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({checkpoints:batch}),signal});
+      if(!r.ok){
+        const issue:WeatherIssue=r.status===429?'rate_limited':r.status===502||r.status===504?'transient':'unavailable';
+        return responseFrom(batch.map(missingSample),issue);
+      }
+      const data=await r.json() as WeatherResponse;
+      if(!Array.isArray(data.samples))throw Error('Invalid weather response');
+      const byKey=new Map(data.samples.map(s=>[sampleKey(s),s]));
+      const samples=batch.map(p=>{
+        const s=byKey.get(sampleKey(p));
+        if(s?.reason==='horizon')return {...p,forecast:null,reason:'horizon' as const};
+        if(!s?.forecast||!Number.isFinite(s.forecast.code))return missingSample(p);
+        return {...p,forecast:s.forecast};
+      });
+      return responseFrom(samples,data.issue);
+    }catch(e){
+      if(signal.aborted)throw e;
+      return responseFrom(batch.map(missingSample),'transient');
+    }
+  }
   async function load(points:JourneyCheckpoint[]):Promise<WeatherResponse>{
     const unique=[...new Map(points.map(p=>[sampleKey(p),p])).values()];
-    const samples:WeatherSample[]=[];let partial=false;
-    // Keep each request below the existing API's count and body-size limits.
-    for(let i=0;i<unique.length;i+=200){
-      const batch=unique.slice(i,i+200);
-      try{
-        const r=await fetch('/api/journey/weather',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({checkpoints:batch}),signal});
-        if(!r.ok)throw Error('Weather request failed');
-        const data=await r.json() as WeatherResponse;
-        samples.push(...data.samples);partial=partial||data.partial;
-      }catch(e){
-        if(signal.aborted)throw e;
-        partial=true;
-        samples.push(...batch.map(p=>({...p,forecast:null,reason:'provider' as const})));
-      }
+    const samples:WeatherSample[]=[];let issue:WeatherIssue|undefined;
+    for(let i=0;i<unique.length;i+=BATCH_SIZE){
+      const batch=unique.slice(i,i+BATCH_SIZE);
+      // Stop rather than send more requests during a quota or hard service error.
+      if(issue==='rate_limited'||issue==='unavailable'){samples.push(...batch.map(missingSample));continue;}
+      const r=await readBatch(batch);
+      samples.push(...r.samples);issue=combinedIssue(issue,r.issue);
     }
-    return {samples,partial};
+    return responseFrom(samples,issue);
   }
-  const baseline=await load(routes.flatMap(r=>r.checkpoints));
-  const today=Math.floor(Date.now()/86400000)*86400000;
-  const extra=routes.flatMap(r=>refinementCandidates(r,baseline.samples)).filter(c=>Date.parse(c.arrival)>=today&&Date.parse(c.arrival)<today+16*86400000);
-  const refined=await load(extra);
-  return {samples:[...baseline.samples,...refined.samples],partial:baseline.partial||refined.partial};
+  async function recover(data:WeatherResponse):Promise<WeatherResponse>{
+    if(recoveryUsed||!data.partial||data.issue!=='transient')return data;
+    const missing=data.samples.filter(s=>!s.forecast&&s.reason==='provider'&&inForecastWindow(s)).slice(0,BATCH_SIZE);
+    if(!missing.length)return data;
+    recoveryUsed=true;
+    await delayRecovery(signal);
+    // Strip response fields; the recovery request contains only original checkpoint values.
+    const retry=await readBatch(missing.map(({point,distanceKm,arrival})=>({point,distanceKm,arrival})));
+    const repaired=new Map(retry.samples.map(s=>[sampleKey(s),s]));
+    return responseFrom(data.samples.map(s=>s.forecast?s:repaired.get(sampleKey(s))??s),combinedIssue(data.issue,retry.issue));
+  }
+  const publish=(data:WeatherResponse)=>{if(!signal.aborted)onProgress?.(data);};
+  let baseline=await load(routes.flatMap(r=>r.checkpoints));
+  publish(baseline);
+  baseline=await recover(baseline);
+  publish(baseline);
+  if(baseline.issue==='rate_limited'||baseline.issue==='unavailable')return baseline;
+  // Adaptive sampling always uses the recovered baseline, never a fabricated
+  // forecast. Previously available baseline data is not held back by refinement.
+  const extra=routes.flatMap(r=>refinementCandidates(r,baseline.samples)).filter(inForecastWindow);
+  let refined=await load(extra);
+  const combine=()=>responseFrom([...baseline.samples,...refined.samples],combinedIssue(baseline.issue,refined.issue));
+  publish(combine());
+  refined=await recover(refined);
+  return combine();
 }
 
 // Merge adjacent road sections with the same displayed condition, but never

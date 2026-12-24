@@ -37,14 +37,17 @@ export async function middleware(request: NextRequest) {
     return NextResponse.next({ request });
   }
 
-  // These exact GET handlers independently verify the user using getUser()
+  // These exact GET/POST handlers independently verify the user using getUser()
   // and apply the centralized rate limiter before data/provider access.
   // Avoid a second remote auth call in middleware for the measured slow paths.
   // Route handlers can write refreshed session cookies themselves.
   // All other paths/methods keep the existing middleware protection.
-  if (request.method === "GET" &&
+  if ((request.method === "GET" &&
       (pathname === "/api/geocode" || pathname === "/api/recommendations/nearby" ||
-       pathname === "/api/weather" || pathname === "/api/places")) {
+       pathname === "/api/weather" || pathname === "/api/places")) ||
+      (request.method === "POST" &&
+       (pathname === "/api/journey/route" || pathname === "/api/journey/weather" ||
+        pathname === "/api/recommendations/nearby/batch"))) {
     const response = NextResponse.next({ request });
     response.headers.set("Cache-Control", "private, no-store");
     return response;

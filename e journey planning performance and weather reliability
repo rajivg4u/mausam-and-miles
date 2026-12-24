@@ -1,0 +1,20 @@
+warning: in the working copy of 'app/api/journey/weather/route.ts', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'app/api/recommendations/nearby/route.ts', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'app/page.tsx', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'lib/server-timing.ts', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'middleware.ts', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'tests/performance-requests.test.mjs', LF will be replaced by CRLF the next time Git touches it
+ app/api/journey/route/route.ts          |  50 [32m+++++++++[m[31m-----[m
+ app/api/journey/weather/route.ts        |  80 [32m+++++++++++++++++[m[31m------[m
+ app/api/recommendations/nearby/route.ts |  16 [32m+++[m[31m--[m
+ app/page.tsx                            |  37 [32m+++++++[m[31m----[m
+ components/RecommendPlace.tsx           |  52 [32m+++[m[31m------------[m
+ components/StopRecommendations.tsx      |  23 [32m+++++[m[31m--[m
+ lib/api-rate-limit.ts                   |  15 [32m++++[m[31m-[m
+ lib/journey-weather.ts                  | 111 [32m+++++++++++++++++++++++++[m[31m-------[m
+ lib/server-timing.ts                    |   3 [32m+[m[31m-[m
+ lib/supabase/require-user.ts            |   7 [32m+[m[31m-[m
+ middleware.ts                           |   9 [32m++[m[31m-[m
+ tests/api-rate-limit.test.mjs           |   1 [32m+[m
+ tests/performance-requests.test.mjs     |  18 [32m++++[m[31m--[m
+ 13 files changed, 285 insertions(+), 137 deletions(-)

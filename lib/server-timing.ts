@@ -1,6 +1,7 @@
 // Request-local instrumentation for authenticated server route responses.
 // No SQL, identifiers, coordinates, tokens or provider details in the header.
-type Metric = "auth" | "quota" | "forecast" | "discovery" | "attractions";
+type Metric = "auth" | "quota" | "forecast" | "discovery" | "attractions" | "outbound" | "inbound" | "personal" | "nearby"
+  | `${"outbound" | "inbound"}_${"cache" | "provider" | "decode" | "geometry" | "schedule"}`;
 
 export function createServerTiming(clock = () => performance.now()) {
   const start = clock();

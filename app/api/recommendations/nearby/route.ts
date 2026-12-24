@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { createClient } from '@/lib/supabase/server';
 import { checkApiRateLimit } from '@/lib/api-rate-limit';
+import { createServerTiming } from '@/lib/server-timing';
 import { createClient as adminClient } from '@supabase/supabase-js';
 export const runtime='nodejs';
 export const maxDuration=30;
@@ -22,18 +23,21 @@ async function discover(lat:number,lon:number,category:string):Promise<{places:P
  return {places:[],partial:true};
 }
 export async function GET(request:NextRequest){
- const db=await createClient().catch(()=>null);
+ const timing=createServerTiming();
+ const {db,auth}=await timing.measure("auth",async()=>{
+  const db=await createClient().catch(()=>null);
+  return {db,auth:db?await db.auth.getUser().catch(()=>null):null};
+ });
  if(!db)return reply({error:'Authentication unavailable'},503);
- const auth=await db.auth.getUser().catch(()=>null);
  if(!auth)return reply({error:'Authentication unavailable'},503);
  const {data:{user},error}=auth;if(error||!user)return reply({error:'Authentication required'},401);
  const p=request.nextUrl.searchParams;const lat=Number(p.get('lat')),lon=Number(p.get('lon')),category=p.get('category')??'';
  if(!p.get('lat')||!p.get('lon')||!Number.isFinite(lat)||!Number.isFinite(lon)||lat<6||lat>38||lon<68||lon>98||!['breakfast','lunch','dinner','tea_coffee','rest'].includes(category))return reply({error:'Invalid search location or category'},400);
- const denied=await checkApiRateLimit(user.id,'nearby-recommendations');if(denied)return denied;
- const {data:own,error:ownError}=await db.from('place_recommendations').select('rating, community_places(id,name,latitude,longitude)').contains('categories',[category]);
+ const denied=await timing.measure('quota',()=>checkApiRateLimit(user.id,'nearby-recommendations'));if(denied)return denied;
+ const {data:own,error:ownError}=await timing.measure('personal',()=>db.from('place_recommendations').select('rating, community_places(id,name,latitude,longitude)').contains('categories',[category]));
  const personal:Place[]=[];for(const row of own??[]){const raw=row.community_places;const place=Array.isArray(raw)?raw[0]:raw;if(place)personal.push({id:`personal:${place.id}`,name:place.name,latitude:Number(place.latitude),longitude:Number(place.longitude),kind:category,source:'Your recommendation',rating:row.rating});}
- let external:Place[]=[];let unavailable=false;try{if(personal.filter(x=>distance(lat,lon,x.latitude,x.longitude)<=5).length<3){const result=await discover(lat,lon,category);external=result.places;unavailable=result.partial;}}catch{unavailable=true;}
+ let external:Place[]=[];let unavailable=false;try{if(personal.filter(x=>distance(lat,lon,x.latitude,x.longitude)<=5).length<3){const result=await timing.measure('nearby',()=>discover(lat,lon,category));external=result.places;unavailable=result.partial;}}catch{unavailable=true;}
  const ranked=[...personal,...external].map(x=>({...x,distanceKm:distance(lat,lon,x.latitude,x.longitude)})).filter(x=>x.distanceKm<=15).sort((a,b)=>Number(b.source==='Your recommendation')-Number(a.source==='Your recommendation')||a.distanceKm-b.distanceKm);
  const places:typeof ranked=[];for(const x of ranked){if(places.some(y=>y.name.trim().toLowerCase()===x.name.trim().toLowerCase()&&distance(y.latitude,y.longitude,x.latitude,x.longitude)<0.2))continue;places.push(x);if(places.length===3)break;}
- return reply({places,partial:unavailable||!!ownError});
+ return timing.finish(reply({places,partial:unavailable||!!ownError}));
 }

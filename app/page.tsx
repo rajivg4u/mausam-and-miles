@@ -4,7 +4,7 @@ import dynamic from "next/dynamic";
 import { Flag, MapPin as JourneyPin, Coffee as JourneyCoffee, Utensils as JourneyMeal, Armchair, BedDouble, Camera, Fuel, CircleArrowRight } from "lucide-react";
 import { journeyEvents } from "@/lib/journey-events";
 import { DEFAULT_STOP_PREFERENCES, recommendStops } from "@/lib/stop-recommendations";
-import { condition, sampleKey, loadJourneyWeather, sampledRoute, type WeatherResponse } from "@/lib/journey-weather";
+import { condition, sampleKey, loadJourneyWeather, sampledRoute, type WeatherResponse, type WeatherSample } from "@/lib/journey-weather";
 import type { JourneyResult } from "@/lib/journey-types";
 import { attractionScore, qualityReview, rankAttractions, type AttractionSort } from "@/lib/attraction-ranking";
 import JourneyPlanner from "@/components/JourneyPlanner";
@@ -52,6 +52,7 @@ import type {
   WeatherData
 } from "@/lib/types";
 
+const EMPTY_JOURNEY_WEATHER:WeatherSample[]=[];
 const MapView = dynamic(() => import("@/components/MapView"), {
   ssr: false,
   loading: () => <div className="map-loading">Loading map…</div>
@@ -93,16 +94,21 @@ export default function Home() {
     setWeatherLoading(true);
     const controller=new AbortController();
     const routes=[journeyResult.outbound,...(journeyResult.inbound?[journeyResult.inbound]:[])];
-    loadJourneyWeather(routes,controller.signal).then(data=>{if(!controller.signal.aborted)setJourneyWeather(old=>{const previous=new Map(old?.result===journeyResult?old.data.samples.map(s=>[sampleKey(s),s.forecast] as const):[]);return {result:journeyResult,data:{...data,samples:data.samples.map(s=>({...s,forecast:s.forecast??(s.reason==="provider"?previous.get(sampleKey(s))??null:null)}))},updated:Date.now()};});}).catch(()=>{if(!controller.signal.aborted)setWeatherError(true);}).finally(()=>{if(!controller.signal.aborted)setWeatherLoading(false);});
+    const apply=(data:WeatherResponse)=>{if(!controller.signal.aborted)setJourneyWeather(old=>{
+      const previous=new Map(old?.result===journeyResult?old.data.samples.map(s=>[sampleKey(s),s.forecast] as const):[]);
+      return {result:journeyResult,data:{...data,samples:data.samples.map(s=>({...s,forecast:s.forecast??(s.reason==="provider"?previous.get(sampleKey(s))??null:null)}))},updated:Date.now()};
+    });};
+    loadJourneyWeather(routes,controller.signal,apply).then(apply).catch(()=>{if(!controller.signal.aborted)setWeatherError(true);}).finally(()=>{if(!controller.signal.aborted)setWeatherLoading(false);});
     return ()=>controller.abort();
   },[journeyResult,weatherRetry]);
   const weatherData=journeyWeather?.result===journeyResult?journeyWeather?.data:undefined;
-  const selectedRoutes=fullJourney&&journeyResult?.inbound?[journeyResult.outbound,journeyResult.inbound]:activeJourney?[activeJourney]:[];
+  const selectedRoutes=useMemo(()=>fullJourney&&journeyResult?.inbound?[journeyResult.outbound,journeyResult.inbound]:activeJourney?[activeJourney]:[],[fullJourney,journeyResult,activeJourney]);
   const [preferences,setPreferences]=useState(DEFAULT_STOP_PREFERENCES);
   const [dismissed,setDismissed]=useState<string[]>([]);
   const [selectedEvent,setSelectedEvent]=useState<string|null>(null);
-  const groups=selectedRoutes.map((route,i)=>{const label=fullJourney?(i===0?'Outbound':'Return'):journeyDirection==='inbound'?'Return':'Outbound';return {route,label,suggestions:recommendStops(route,preferences).filter(s=>!dismissed.includes(`${label}:${s.id}`))};});
-  const events=groups.flatMap(journeyEvents);
+  const groups=useMemo(()=>selectedRoutes.map((route,i)=>{const label=fullJourney?(i===0?'Outbound':'Return'):journeyDirection==='inbound'?'Return':'Outbound';return {route,label,suggestions:recommendStops(route,preferences).filter(s=>!dismissed.includes(`${label}:${s.id}`))};}),[selectedRoutes,fullJourney,journeyDirection,preferences,dismissed]);
+  const groupEvents=useMemo(()=>groups.map(journeyEvents),[groups]);
+  const events=useMemo(()=>groupEvents.flat(),[groupEvents]);
   const selectedKeys=new Set(selectedRoutes.flatMap(r=>sampledRoute(r,weatherData?.samples??[]).checkpoints).map(sampleKey));
   const selectedSamples=weatherData?.samples.filter(s=>selectedKeys.has(sampleKey(s)))??[];
   const baselineKeys=new Set(selectedRoutes.flatMap(r=>r.checkpoints).map(sampleKey));
@@ -132,6 +138,8 @@ export default function Home() {
 
   const [userName, setUserName] = useState<string | null>(null);
   const [isAuthenticated, setIsAuthenticated] = useState(false);
+  const [accountId,setAccountId]=useState<string|null>(null);
+  const previousAccountId=useRef<string|null>(null);
   const [authReady, setAuthReady] = useState(false);
   const [loggingOut, setLoggingOut] = useState(false);
   const citySearch = useExploreCitySearch(authReady && isAuthenticated && heroMode === "explore");
@@ -143,9 +151,13 @@ export default function Home() {
     const supabase = createClient();
     let mounted = true;
 
-    const updateUser = (user: { email?: string; user_metadata?: { first_name?: string; travel_preferences?: unknown } } | null) => {
+    const updateUser = (user: { id: string; email?: string; user_metadata?: { first_name?: string; travel_preferences?: unknown } } | null) => {
       if (!mounted) return;
       setIsAuthenticated(Boolean(user));
+      const nextAccountId=user?.id??null;
+      if(previousAccountId.current&&previousAccountId.current!==nextAccountId)setJourneyResult(null);
+      previousAccountId.current=nextAccountId;
+      setAccountId(nextAccountId);
       const interests = user?.user_metadata?.travel_preferences;
       setTravelInterests(Array.isArray(interests) ? interests.filter((v): v is string => typeof v === "string") : []);
       setUserName(user ? (user.user_metadata?.first_name?.trim() || user.email?.split("@")[0] || "Traveller") : null);
@@ -181,6 +193,7 @@ export default function Home() {
       const { error } = await supabase.auth.signOut();
       if (error) throw error;
       setIsAuthenticated(false);
+      setAccountId(null);
       setJourneyResult(null);
       setHeroMode("explore");
       setUserName(null);
@@ -664,16 +677,16 @@ const useMyLocation = () => {
         {authReady && isAuthenticated && heroMode === "journey" && <section id="journey-result" className="journey-output">
           {activeJourney && journeyResult ? <><h2>Your journey</h2>{journeyResult.inbound&&<div className="journey-metrics"><strong>{(journeyResult.outbound.distanceKm+journeyResult.inbound.distanceKm).toFixed(1)} km round trip</strong><strong>{journeyDuration((journeyResult.outbound.drivingSeconds+journeyResult.inbound.drivingSeconds)/60)} total driving</strong><strong>{journeyDate(journeyResult.outbound.departure)} – {journeyDate(journeyResult.inbound.arrival)}</strong></div>}{journeyResult.inbound && <div className="journey-direction"><button onClick={()=>setJourneyDirection("outbound")} aria-pressed={journeyDirection==="outbound"}>Outbound</button><button onClick={()=>setJourneyDirection("inbound")} aria-pressed={journeyDirection==="inbound"}>Return</button><button onClick={()=>setJourneyDirection("full")} aria-pressed={journeyDirection==="full"}>Full Journey</button></div>}
           {fullJourney && journeyResult.inbound ? <div className="journey-metrics"><strong>{journeyDuration((Date.parse(journeyResult.inbound.arrival)-Date.parse(journeyResult.outbound.departure))/60000)} total trip including destination stay</strong></div> : <div className="journey-metrics"><strong>{activeJourney.distanceKm.toFixed(1)} km</strong><strong>{journeyDuration(activeJourney.drivingSeconds/60)} driving</strong><strong>{journeyDuration((Date.parse(activeJourney.arrival)-Date.parse(activeJourney.departure))/60000)} total journey</strong></div>}
-          <StopRecommendations groups={groups} preferences={preferences} setPreferences={setPreferences} dismissed={dismissed} setDismissed={setDismissed}/>
-          <div className="journey-weather-controls"><label><input type="checkbox" checked={showJourneyWeather} onChange={e=>setShowJourneyWeather(e.target.checked)}/> Show weather on route</label><button className="journey-secondary" type="button" disabled={weatherLoading} onClick={()=>setWeatherRetry(n=>n+1)}>{weatherLoading?"Refreshing weather…":"Refresh weather"}</button><span role="status">{weatherData?`${selectedSamples.filter(s=>s.forecast).length}/${selectedSamples.length} selected journey · ${weatherData.samples.filter(s=>s.forecast).length}/${weatherData.samples.length} trip forecasts available`:weatherError?"Weather unavailable":"Loading journey weather…"}</span></div>
+          <StopRecommendations journey={journeyResult} accountId={accountId??""} groups={groups} events={events} preferences={preferences} setPreferences={setPreferences} dismissed={dismissed} setDismissed={setDismissed}/>
+          <div className="journey-weather-controls"><label><input type="checkbox" checked={showJourneyWeather} onChange={e=>setShowJourneyWeather(e.target.checked)}/> Show weather on route</label><button className="journey-secondary" type="button" disabled={weatherLoading} onClick={()=>setWeatherRetry(n=>n+1)}>{weatherLoading?"Refreshing weather…":"Refresh weather"}</button><span role="status">{weatherData?`${selectedSamples.filter(s=>s.forecast).length}/${selectedSamples.length} selected journey · ${weatherData.samples.filter(s=>s.forecast).length}/${weatherData.samples.length} trip forecasts available${weatherLoading?" · Checking remaining forecasts…":""}`:weatherError?"Weather unavailable":"Loading journey weather…"}</span></div>
           {weatherData&&selectedRoutes.some(r=>r.adaptiveCandidates!==undefined)&&<p className="journey-notice">Smart Forecast · {baselineCount} baseline + {adaptiveCount} adaptive checkpoints (selected journey)</p>}
-          {weatherData&&<p className="journey-notice">Last successful check: {new Date(journeyWeather!.updated).toLocaleString("en-IN",{timeZone:"Asia/Kolkata"})} IST · Cached forecasts may be up to 15 minutes old.</p>}
+          {weatherData&&<p className="journey-notice">Forecast last checked: {new Date(journeyWeather!.updated).toLocaleString("en-IN",{timeZone:"Asia/Kolkata"})} IST · Provider cache may be up to 15 minutes old.</p>}
           {outside>0&&<p className="journey-advisory" role="status">⚠ {outside} selected journey checkpoints are outside the forecast window. Refresh closer to travel.</p>}
-          {(weatherError||weatherData?.partial)&&<p className="journey-advisory" role="status">Some weather requests failed. Previously available forecasts are retained where possible. Try refreshing later.</p>}
-          <div className="place-layout"><div className="place-list" key={journeyDirection}>{groups.map((g,i)=>{const extra=g.suggestions.reduce((n,x)=>n+(x.beforeDeparture?0:x.durationMinutes),0);return <section key={g.label} className="journey-events"><h3>{g.label} journey</h3>{i>0&&<p>Destination stay · {journeyDuration((Date.parse(g.route.departure)-Date.parse(groups[i-1].route.arrival))/60000)} (original plan)</p>}{journeyEvents(g).map(e=>{const Icon=e.kind==='start'?Flag:e.kind==='destination'?JourneyPin:e.kind==='overnight'?BedDouble:e.kind==='attraction'?Camera:e.kind==='fuel'?Fuel:e.kind==='break'?(e.title==='Rest break'?Armchair:e.title==='Breakfast'||e.title==='Tea / coffee'?JourneyCoffee:JourneyMeal):CircleArrowRight;return <button type="button" key={e.id} id={`journey-event-${e.id}`} className={`journey-event ${e.kind}`} aria-pressed={selectedEvent===e.id} onClick={()=>setSelectedEvent(e.id)}><span className="journey-timeline-icon"><Icon size={19}/></span><span className="journey-timeline-copy"><strong>{e.title}</strong><small>{journeyDate(e.arrival)} · {journeyTime(e.arrival)}{e.end?` – ${journeyDate(e.end)!==journeyDate(e.arrival)?journeyDate(e.end)+' ':''}${journeyTime(e.end)}`:''}</small><small>{e.kind==='destination'?'Estimated arrival':e.detail}</small></span></button>;})}<div className="journey-schedule-summary"><small>Driving time: {journeyDuration(g.route.drivingSeconds/60)} · En-route breaks: {journeyDuration(extra)}</small><small>Original arrival: {journeyDate(g.route.arrival)} {journeyTime(g.route.arrival)}</small><p>Estimated arrival with suggested breaks: <strong>{journeyDate(new Date(Date.parse(g.route.arrival)+extra*60000).toISOString())} {journeyTime(new Date(Date.parse(g.route.arrival)+extra*60000).toISOString())}</strong></p></div><small>Estimated times include suggested breaks; weather uses the original schedule. Overnight resume times are shifted by accumulated delays; return departure remains unchanged. Estimates exclude detours.</small></section>;})}</div><div className="map-panel"><MapView latitude={activeJourney.geometry[0][0]} longitude={activeJourney.geometry[0][1]} places={[]} journey={activeJourney} returnJourney={fullJourney ? journeyResult.inbound ?? undefined : undefined} dashedJourney={journeyDirection==="inbound"} weatherSamples={showJourneyWeather?weatherData?.samples:undefined} events={events} selectedEvent={selectedEvent} onSelectEvent={id=>{setSelectedEvent(id);requestAnimationFrame(()=>document.getElementById(`journey-event-${id}`)?.scrollIntoView({block:"nearest",inline:"nearest"}));}}/></div></div>
+          {(weatherError||weatherData?.partial)&&<p className="journey-advisory" role="status">{weatherLoading?"Some forecasts are unavailable. Checking remaining forecast data…":weatherData?.issue==="rate_limited"?"Weather service request limit reached. Try refreshing later.":weatherData?.issue==="unavailable"?"Weather service temporarily unavailable. Try refreshing later.":"Some weather forecasts are unavailable. Try refreshing weather."} Previously available forecasts for the same checkpoint time are retained where possible and may be older than the provider cache.</p>}
+          <div className="place-layout"><div className="place-list" key={journeyDirection}>{groups.map((g,i)=>{const extra=g.suggestions.reduce((n,x)=>n+(x.beforeDeparture?0:x.durationMinutes),0);return <section key={g.label} className="journey-events"><h3>{g.label} journey</h3>{i>0&&<p>Destination stay · {journeyDuration((Date.parse(g.route.departure)-Date.parse(groups[i-1].route.arrival))/60000)} (original plan)</p>}{groupEvents[i].map(e=>{const Icon=e.kind==='start'?Flag:e.kind==='destination'?JourneyPin:e.kind==='overnight'?BedDouble:e.kind==='attraction'?Camera:e.kind==='fuel'?Fuel:e.kind==='break'?(e.title==='Rest break'?Armchair:e.title==='Breakfast'||e.title==='Tea / coffee'?JourneyCoffee:JourneyMeal):CircleArrowRight;return <button type="button" key={e.id} id={`journey-event-${e.id}`} className={`journey-event ${e.kind}`} aria-pressed={selectedEvent===e.id} onClick={()=>setSelectedEvent(e.id)}><span className="journey-timeline-icon"><Icon size={19}/></span><span className="journey-timeline-copy"><strong>{e.title}</strong><small>{journeyDate(e.arrival)} · {journeyTime(e.arrival)}{e.end?` – ${journeyDate(e.end)!==journeyDate(e.arrival)?journeyDate(e.end)+' ':''}${journeyTime(e.end)}`:''}</small><small>{e.kind==='destination'?'Estimated arrival':e.detail}</small></span></button>;})}<div className="journey-schedule-summary"><small>Driving time: {journeyDuration(g.route.drivingSeconds/60)} · En-route breaks: {journeyDuration(extra)}</small><small>Original arrival: {journeyDate(g.route.arrival)} {journeyTime(g.route.arrival)}</small><p>Estimated arrival with suggested breaks: <strong>{journeyDate(new Date(Date.parse(g.route.arrival)+extra*60000).toISOString())} {journeyTime(new Date(Date.parse(g.route.arrival)+extra*60000).toISOString())}</strong></p></div><small>Estimated times include suggested breaks; weather uses the original schedule. Overnight resume times are shifted by accumulated delays; return departure remains unchanged. Estimates exclude detours.</small></section>;})}</div><div className="map-panel"><MapView latitude={activeJourney.geometry[0][0]} longitude={activeJourney.geometry[0][1]} places={[]} journey={activeJourney} returnJourney={fullJourney ? journeyResult.inbound ?? undefined : undefined} dashedJourney={journeyDirection==="inbound"} weatherSamples={showJourneyWeather?(weatherData?.samples??EMPTY_JOURNEY_WEATHER):undefined} events={events} selectedEvent={selectedEvent} onSelectEvent={id=>{setSelectedEvent(id);requestAnimationFrame(()=>document.getElementById(`journey-event-${id}`)?.scrollIntoView({block:"nearest",inline:"nearest"}));}}/></div></div>
           <div className="journey-marker-legend"><span>🟢 Start</span><span>🔵 Destination</span><span>◯ Suggested break</span><span>🟣 Overnight</span></div>
           {fullJourney&&<p><span style={{color:"#176b64"}}>━ Outbound</span> · <span style={{color:"#5579ba"}}>┄ Return</span></p>}
-          {showJourneyWeather&&<div className="journey-weather-legend">{[0,3,61,65,95,45,null].map(code=>{const c=condition(code===null?null:{code,temperature:null,rain:null,precipitation:null,wind:null,visibility:null,isDay:true});return <span key={String(code)}><i style={{background:c.color}}/>{c.label}</span>;})}<p>Hourly forecasts at estimated arrival times; route colours approximate conditions between samples. Forecasts beyond 16 days are unavailable. Not a road safety or traffic assessment. Weather: <a href="https://open-meteo.com/">Open-Meteo</a>.</p></div>}{journeyResult.notices.map(n=><p key={n} className="journey-notice">{n}</p>)}<p>Routing: <a href="https://openrouteservice.org/">openrouteservice</a> · © OpenStreetMap contributors</p></>:<p>Enter your journey details above to calculate your route.</p>}
+          {showJourneyWeather&&<div className="journey-weather-legend">{[0,3,61,65,95,45,null].map(code=>{const c=condition(code===null?null:{code,temperature:null,rain:null,precipitation:null,wind:null,visibility:null,isDay:true});return <span key={String(code)}><i style={{background:c.color}}/>{c.label}</span>;})}<p>Hourly forecasts at estimated arrival times; route colours approximate conditions between samples. Forecasts beyond 16 days are unavailable. Not a road safety or traffic assessment. Weather: <a href="https://open-meteo.com/">Open-Meteo</a>.</p></div>}{journeyResult.notices.map(n=><p key={n} className="journey-notice">{n}</p>)}<p>Routing: <a href="https://openrouteservice.org/">openrouteservice by HeiGIT</a> · © <a href="https://www.openstreetmap.org/copyright">OpenStreetMap contributors</a> · <a href="https://creativecommons.org/licenses/by-sa/4.0/">CC BY-SA 4.0 route data</a> · Adapted for journey scheduling.</p></>:<p>Enter your journey details above to calculate your route.</p>}
         </section>}
         {authReady && isAuthenticated && heroMode === "explore" && tab === "discover" && (
           <>
