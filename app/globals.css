@@ -2656,3 +2656,84 @@ a {
   text-align: left;
   color: #fff;
 }
+
+/* V4.4.5 — no destination data until a location is chosen. */
+.explore-location-card {
+  display: grid;
+  justify-items: center;
+  gap: 10px;
+  min-height: 185px;
+  align-content: center;
+  text-align: center;
+}
+.explore-location-card > svg { color: var(--primary, #176b64); }
+.explore-location-card h2 { margin: 0; font-size: 1.3rem; }
+.explore-location-card p { margin: 0; max-width: 560px; line-height: 1.5; }
+.location-button:disabled { opacity: .72; cursor: wait; }
+
+/* V4.4.5.1 — a consistent, focused navigation on both screen sizes. */
+.topbar .app-navigation button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  cursor: pointer;
+}
+.app-navigation button > svg { flex-shrink: 0; color: var(--primary); }
+.app-navigation button:focus-visible { outline: 2px solid var(--primary); outline-offset: 3px; border-radius: 5px; }
+.hero.journey-hero { padding: clamp(18px, 3vw, 40px) 5%; }
+@media (max-width: 650px) {
+  .mobile-nav.app-navigation button {
+    flex: 1 1 0;
+    min-width: 0;
+    text-align: center;
+    cursor: pointer;
+  }
+  .mobile-nav.app-navigation button span { white-space: nowrap; }
+  .hero.journey-hero { padding: 18px 4%; }
+}
+
+
+/* V4.4.5.2 — collapse the existing form after a successful journey plan. */
+.hero.journey-hero { min-height: 0; }
+.hero.journey-hero.journey-planned {
+  max-width: 1440px;
+  margin: 0 auto;
+  padding: 24px 7% 0;
+  background: none;
+  color: var(--ink);
+}
+.hero.journey-hero.journey-planned + .content { padding-top: 0; }
+.journey-plan { width: 100%; }
+.journey-form[hidden] { display: none; }
+.has-planned-journey .journey-form { margin-top: 12px; border: 1px solid var(--border); }
+.journey-details-toggle {
+  box-sizing: border-box;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  padding: 16px;
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  background: var(--surface);
+  color: var(--primary);
+  text-align: left;
+  scroll-margin-top: 20px;
+}
+.journey-details-toggle > svg { flex-shrink: 0; }
+.journey-details-copy { display: grid; flex: 1; gap: 4px; min-width: 0; overflow-wrap: anywhere; }
+.journey-details-copy strong { color: var(--ink); font-size: 17px; }
+.journey-details-copy > span { color: var(--ink); font-size: 14px; }
+.journey-details-copy small { color: #52656e; font-size: 13px; line-height: 1.45; }
+.journey-details-action { font-size: 13px; font-weight: 700; white-space: nowrap; }
+.journey-details-toggle:focus-visible { outline: 2px solid var(--primary); outline-offset: 3px; }
+.journey-details-toggle[aria-expanded="true"] .journey-details-chevron { transform: rotate(180deg); }
+.hero .journey-form .journey-stop > p { color: #52656e; margin: 0; text-align: left; }
+@media (max-width: 900px) {
+  .hero.journey-hero.journey-planned { padding: 18px 5% 0; }
+}
+@media (max-width: 650px) {
+  .journey-details-toggle { padding: 12px; gap: 8px; }
+  .journey-details-action { white-space: normal; max-width: 48px; line-height: 1.25; }
+}

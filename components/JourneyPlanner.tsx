@@ -1,5 +1,6 @@
 "use client";
 import { useEffect, useRef, useState } from "react";
+import { ChevronDown, Route } from "lucide-react";
 import type { City } from "@/lib/types";
 import { toDisplayCity } from "@/lib/city-display";
 import { useCitySearch } from "@/lib/use-city-search";
@@ -20,7 +21,12 @@ function PlaceInput({ label, value, onChange }: { label: string; value: City | n
 }
 const purposes: Record<StopPurpose,string> = {break:"Short break",food:"Food break",sightseeing:"Sightseeing",overnight:"Overnight stay",fuel:"Fuel stop",charging:"EV charging"};
 function indiaNow() { return new Date(Date.now()+330*60000).toISOString().slice(0,16); }
-export default function JourneyPlanner({ initialOrigin, onResult }: { initialOrigin: City; onResult: (result: JourneyResult | null) => void }) {
+function journeySummaryDate(value: string) {
+  return new Date(value + "+05:30").toLocaleDateString("en-GB", {
+    timeZone: "Asia/Kolkata", day: "numeric", month: "short", year: "numeric"
+  });
+}
+export default function JourneyPlanner({ initialOrigin, onResult }: { initialOrigin: City | null; onResult: (result: JourneyResult | null) => void }) {
   const [origin,setOrigin]=useState<City|null>(initialOrigin);
   const [destination,setDestination]=useState<City|null>(null);
   const [departure,setDeparture]=useState(indiaNow);
@@ -32,7 +38,6 @@ export default function JourneyPlanner({ initialOrigin, onResult }: { initialOri
   const [travellers,setTravellers]=useState(2);
   const [stops,setStops]=useState<JourneyStop[]>([]);
   const [forecast,setForecast]=useState<JourneyDraft["forecast"]>("smart");
-  const [budget,setBudget]=useState("");
   const [maxDrivingHours,setMaxDrivingHours]=useState(8);
   const [avoidNight,setAvoidNight]=useState(false);
   const [avoidTolls,setAvoidTolls]=useState(false);
@@ -41,6 +46,20 @@ export default function JourneyPlanner({ initialOrigin, onResult }: { initialOri
   const [message,setMessage]=useState("");
   const [locating,setLocating]=useState(false);
   const [busy,setBusy]=useState(false);
+  const [plannedDraft,setPlannedDraft]=useState<JourneyDraft|null>(null);
+  const [detailsCollapsed,setDetailsCollapsed]=useState(false);
+  const detailsButton=useRef<HTMLButtonElement>(null);
+  // Keep the same mounted form: a disclosure toggle never changes the itinerary.
+  useEffect(() => {
+    if (!plannedDraft || !detailsCollapsed) return;
+    const frame=requestAnimationFrame(() => {
+      detailsButton.current?.focus({preventScroll:true});
+      detailsButton.current?.scrollIntoView({
+        block:"start", behavior:window.matchMedia("(prefers-reduced-motion: reduce)").matches?"instant":"smooth"
+      });
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [plannedDraft,detailsCollapsed]);
   const requestId=useRef(0);
   const advisoryRef=useRef<HTMLDialogElement>(null);
   const departureRef=useRef<HTMLInputElement>(null);
@@ -72,7 +91,15 @@ export default function JourneyPlanner({ initialOrigin, onResult }: { initialOri
     if(changeDates) (warningLegs.includes("Outbound")?departureRef:returnDepartureRef).current?.focus();
   }
   useEffect(()=>{if(warningLegs.length && !advisoryRef.current?.open) advisoryRef.current?.showModal();},[warningLegs]);
-  function setDraft(value:null) { pendingDraft.current=null; advisoryRef.current?.close(); requestId.current++; onResult(value); setBusy(false); }
+  function setDraft(value:null) {
+    pendingDraft.current=null;
+    advisoryRef.current?.close();
+    requestId.current++;
+    setPlannedDraft(null);
+    setDetailsCollapsed(false);
+    onResult(value);
+    setBusy(false);
+  }
   useEffect(()=>()=>{requestId.current++;if(advisoryTimer.current!==null)clearTimeout(advisoryTimer.current);},[]);
   const nextId=useRef(1);
   function chooseReturnMode(mode: ReturnMode | "") {
@@ -96,9 +123,36 @@ export default function JourneyPlanner({ initialOrigin, onResult }: { initialOri
   }
   async function calculate(draft:JourneyDraft) {
     const id=++requestId.current;setBusy(true);
-    try {const r=await fetch('/api/journey/route',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(draft)});const data=await r.json();if(!r.ok)throw new Error(data.error||'Route unavailable');if(id===requestId.current){onResult(data);requestAnimationFrame(()=>document.getElementById('journey-result')?.scrollIntoView({behavior:'smooth'}));}}catch(err){if(id===requestId.current)setMessage(err instanceof Error?err.message:'Unable to plan journey.');}finally{if(id===requestId.current)setBusy(false);}
+    try {const r=await fetch('/api/journey/route',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(draft)});const data=await r.json();if(!r.ok)throw new Error(data.error||'Route unavailable');if(id===requestId.current){
+      onResult(data);
+      setPlannedDraft(draft);
+      setDetailsCollapsed(true);
+    }}catch(err){if(id===requestId.current)setMessage(err instanceof Error?err.message:'Unable to plan journey.');}finally{if(id===requestId.current)setBusy(false);}
   }
-  return <form className="journey-form" onChange={()=>setDraft(null)} onSubmit={async e=>{
+  const plannedStopCount=plannedDraft?plannedDraft.stops.length+plannedDraft.returnStops.length:0;
+  return <div className={plannedDraft?"journey-plan has-planned-journey":"journey-plan"}>
+    {plannedDraft && <button
+      ref={detailsButton}
+      type="button"
+      className="journey-details-toggle"
+      aria-expanded={!detailsCollapsed}
+      aria-controls="journey-plan-form"
+      onClick={()=>setDetailsCollapsed(value=>!value)}
+    >
+      <Route size={22} aria-hidden="true"/>
+      <span className="journey-details-copy">
+        <strong>Journey details</strong>
+        <span>{plannedDraft.origin.name} → {plannedDraft.destination.name}</span>
+        <small>
+          {plannedDraft.returnDeparture?"Round trip":"One way"} · {journeySummaryDate(plannedDraft.departure)}
+          {plannedDraft.returnDeparture?" – "+journeySummaryDate(plannedDraft.returnDeparture):""}
+          {" · "}{plannedStopCount} planned {plannedStopCount===1?"stop":"stops"}
+        </small>
+      </span>
+      <span className="journey-details-action">{detailsCollapsed?"Edit details":"Collapse"}</span>
+      <ChevronDown size={20} className="journey-details-chevron" aria-hidden="true"/>
+    </button>}
+    <form id="journey-plan-form" className="journey-form" hidden={detailsCollapsed} onChange={()=>setDraft(null)} onSubmit={async e=>{
     e.preventDefault();cancelAdvisoryTimer();setDraft(null);setMessage("");
     if(!origin||!destination){setMessage("Select both places from the search results.");return;}
     if(origin.latitude===destination.latitude&&origin.longitude===destination.longitude){setMessage("Choose a different destination.");return;}
@@ -106,7 +160,7 @@ export default function JourneyPlanner({ initialOrigin, onResult }: { initialOri
     if(round&&(!returnDeparture||returnDeparture<=departure)){setMessage("Return departure must be after outbound departure.");return;}
     if(stops.some(s=>!s.location)){setMessage("Select a location for every stop. Automatic suggestions are coming later.");return;}
     if(round&&(!returnMode||(returnMode!=="direct"&&(!returnStops.length||returnStops.some(s=>!s.location))))){setMessage("Choose a return stop preference and select every return stop, or choose direct return.");return;}
-    const draft:JourneyDraft={origin,destination,departure,returnDeparture:round?returnDeparture:null,returnMode:round&&returnMode?returnMode:null,returnStops:round&&returnMode!=="direct"?returnStops:[],transport,travellers,stops,forecast,budget:budget?Number(budget):null,maxDrivingHours,avoidNight,avoidTolls,interests,fuel};
+    const draft:JourneyDraft={origin,destination,departure,returnDeparture:round?returnDeparture:null,returnMode:round&&returnMode?returnMode:null,returnStops:round&&returnMode!=="direct"?returnStops:[],transport,travellers,stops,forecast,budget:null,maxDrivingHours,avoidNight,avoidTolls,interests,fuel};
     const legs=[...(needsWarning("Outbound",departure)?["Outbound"]:[]),...(round&&needsWarning("Return",returnDeparture)?["Return"]:[])];
     if(legs.length){pendingDraft.current=draft;setWarningLegs(legs);return;}
     await calculate(draft);
@@ -123,7 +177,7 @@ export default function JourneyPlanner({ initialOrigin, onResult }: { initialOri
 
     {stopEditor(stops,setStops,round?"Outbound stops":"Planned stops")}
     {round&&<div className="journey-stop"><h3>Return journey</h3><p>{destination?.name??"Destination"} → {origin?.name??"Starting place"}</p><label>Return departure (IST)<input ref={returnDepartureRef} type="datetime-local" required value={returnDeparture} onChange={e=>{if(e.target.value.slice(0,10)!==returnDeparture.slice(0,10))delete acknowledgedDates.current.Return;setReturnDeparture(e.target.value);scheduleAdvisory("Return",e.target.value);}}/></label><label>Return journey stops<select required value={returnMode} onChange={e=>chooseReturnMode(e.target.value as ReturnMode|"")}><option value="">Choose return stop preference</option><option value="direct">Direct return — no planned stops</option><option value="reverse">Reuse outbound stops in reverse order</option><option value="custom">Plan different stops</option></select></label>{returnMode==="reverse"&&<small>Copied outbound stops are independent. Edit them below or switch modes to copy again.</small>}{(returnMode==="reverse"||returnMode==="custom")&&stopEditor(returnStops,setReturnStops,"Return stops")}</div>}
-    <details><summary>Additional journey preferences</summary><div className="journey-grid"><label>Weather forecast<select value={forecast} onChange={e=>setForecast(e.target.value as JourneyDraft["forecast"])}><option value="smart">Smart — adaptive 25–50 km</option><option value="standard">Standard — 50 km</option><option value="detailed">Detailed — 25 km</option></select></label><label>Budget (₹)<input type="number" min="0" value={budget} onChange={e=>setBudget(e.target.value)}/></label><label>Maximum daily driving hours<input type="number" min="1" max="24" required value={maxDrivingHours} onChange={e=>setMaxDrivingHours(Number(e.target.value))}/></label><label>Fuel type<select value={fuel} onChange={e=>setFuel(e.target.value)}>{["petrol","diesel","electric","hybrid","cng"].map(x=><option key={x}>{x}</option>)}</select></label></div><div className="journey-checks"><label><input type="checkbox" checked={avoidNight} onChange={e=>setAvoidNight(e.target.checked)}/> Avoid night driving</label><label><input type="checkbox" checked={avoidTolls} onChange={e=>setAvoidTolls(e.target.checked)}/> Avoid tolls</label>{["Hills","Beaches","Cities","Countryside"].map(x=><label key={x}><input type="checkbox" checked={interests.includes(x)} onChange={e=>setInterests(old=>e.target.checked?[...old,x]:old.filter(v=>v!==x))}/>{x}</label>)}</div></details>
+    <details><summary>Additional journey preferences</summary><div className="journey-grid"><label>Weather forecast<select value={forecast} onChange={e=>setForecast(e.target.value as JourneyDraft["forecast"])}><option value="smart">Smart — adaptive 25–50 km</option><option value="standard">Standard — 50 km</option><option value="detailed">Detailed — 25 km</option></select></label><label>Maximum daily driving hours<input type="number" min="1" max="24" required value={maxDrivingHours} onChange={e=>setMaxDrivingHours(Number(e.target.value))}/></label><label>Fuel type<select value={fuel} onChange={e=>setFuel(e.target.value)}>{["petrol","diesel","electric","hybrid","cng"].map(x=><option key={x}>{x}</option>)}</select></label></div><div className="journey-checks"><label><input type="checkbox" checked={avoidNight} onChange={e=>setAvoidNight(e.target.checked)}/> Avoid night driving</label><label><input type="checkbox" checked={avoidTolls} onChange={e=>setAvoidTolls(e.target.checked)}/> Avoid tolls</label>{["Hills","Beaches","Cities","Countryside"].map(x=><label key={x}><input type="checkbox" checked={interests.includes(x)} onChange={e=>setInterests(old=>e.target.checked?[...old,x]:old.filter(v=>v!==x))}/>{x}</label>)}</div></details>
     {message&&<div className="journey-error" role="alert">{message}</div>}
     <button className="journey-submit" type="submit" disabled={busy||locating}>{busy?"Calculating journey…":"Plan my journey"}</button>
 
@@ -134,5 +188,5 @@ export default function JourneyPlanner({ initialOrigin, onResult }: { initialOri
       <div className="journey-dialog-tip">For better weather insights, plan your journey within the next 15 days.</div>
       <div className="journey-dialog-actions"><button type="button" className="journey-secondary" onClick={()=>dismissAdvisory(true)}>Change dates</button><button type="button" className="journey-submit" onClick={()=>{const draft=pendingDraft.current;if(warningLegs.includes("Outbound"))acknowledgedDates.current.Outbound=departure.slice(0,10);if(warningLegs.includes("Return"))acknowledgedDates.current.Return=returnDeparture.slice(0,10);dismissAdvisory();if(draft)void calculate(draft);}}>Continue planning</button></div>
     </dialog>
-  </form>;
+  </form></div>;
 }

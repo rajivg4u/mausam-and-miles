@@ -8,6 +8,7 @@ import { condition, sampleKey, loadJourneyWeather, sampledRoute, type WeatherRes
 import type { JourneyResult } from "@/lib/journey-types";
 import { attractionScore, qualityReview, rankAttractions, type AttractionSort } from "@/lib/attraction-ranking";
 import JourneyPlanner from "@/components/JourneyPlanner";
+import AppNavigation, { type AppTab } from "@/components/AppNavigation";
 import AttractionDiscoveryStatus from "@/components/AttractionDiscoveryStatus";
 import StopRecommendations from "@/components/StopRecommendations";
 import Link from "next/link";
@@ -15,7 +16,8 @@ import { useRouter } from "next/navigation";
 import { createClient } from "@/lib/supabase/client";
 import { useExploreCitySearch } from "@/lib/use-explore-city-search";
 import { clearCitySearchCache } from "@/lib/city-search-cache";
-import { toDisplayCity } from "@/lib/city-display";
+import { useExploreLocation } from "@/lib/use-explore-location";
+import { locationMessage } from "@/lib/explore-location";
 import {
   useCallback,
   useEffect,
@@ -29,10 +31,8 @@ import {
   Search,
   Navigation,
   CalendarDays,
-  Wallet,
   Heart,
   RefreshCw,
-  Compass,
   Thermometer,
   Wind,
   Droplets,
@@ -58,27 +58,17 @@ const MapView = dynamic(() => import("@/components/MapView"), {
   loading: () => <div className="map-loading">Loading map…</div>
 });
 
-type Tab = "discover" | "planner" | "saved";
-
-const DEFAULT_CITY: City = {
-  name: "Chennai",
-  country: "India",
-  latitude: 13.0827,
-  longitude: 80.2707
-};
-
 function journeyDuration(minutes:number){const m=Math.round(minutes);return `${Math.floor(m/60)}h ${m%60}m`;}
 function journeyDate(value:string){return new Date(value).toLocaleDateString("en-GB",{timeZone:"Asia/Kolkata",day:"2-digit",month:"short",year:"numeric"});}
 function journeyTime(value:string){return new Date(value).toLocaleTimeString("en-GB",{timeZone:"Asia/Kolkata",hour:"numeric",minute:"2-digit",hour12:true}).toUpperCase()+" IST";}
 export default function Home() {
   const router = useRouter();
-  const [city, setCity] = useState<City>(DEFAULT_CITY);
   const [weather, setWeather] = useState<WeatherData | null>(null);
   const [weatherLocation, setWeatherLocation] = useState<string | null>(null);
   const weatherRequestId = useRef(0);
   const [places, setPlaces] = useState<Place[]>([]);
   const [radius, setRadius] = useState(10);
-  const [tab, setTab] = useState<Tab>("discover");
+  const [tab, setTab] = useState<AppTab>("discover");
   const [journeyResult,setJourneyResult]=useState<JourneyResult|null>(null);
   const [journeyDirection,setJourneyDirection]=useState<"full"|"outbound"|"inbound">("outbound");
   const fullJourney = journeyDirection === "full" && !!journeyResult?.inbound;
@@ -115,7 +105,6 @@ export default function Home() {
   const adaptiveCount=selectedSamples.filter(s=>!baselineKeys.has(sampleKey(s))).length;
   const baselineCount=selectedSamples.length-adaptiveCount;
   const outside=selectedSamples.filter(s=>s.reason==="horizon").length;
-  const [heroMode, setHeroMode] = useState<"explore" | "journey">("explore");
   const [unit, setUnit] = useState<"C" | "F">("C");
   const [loadingWeather, setLoadingWeather] = useState(false);
   const [loadingPlaces, setLoadingPlaces] = useState(false);
@@ -130,11 +119,6 @@ export default function Home() {
   const [attractionSort, setAttractionSort] = useState<AttractionSort>("recommended");
   const [travelInterests, setTravelInterests] = useState<string[]>([]);
   const [saved, setSaved] = useState<number[]>([]);
-  const [tripDays, setTripDays] = useState(1);
-  const [travellers, setTravellers] = useState(2);
-  const [transport, setTransport] = useState("car");
-  const [foodBudget, setFoodBudget] = useState(500);
-  const [entryBudget, setEntryBudget] = useState(0);
 
   const [userName, setUserName] = useState<string | null>(null);
   const [isAuthenticated, setIsAuthenticated] = useState(false);
@@ -142,10 +126,16 @@ export default function Home() {
   const previousAccountId=useRef<string|null>(null);
   const [authReady, setAuthReady] = useState(false);
   const [loggingOut, setLoggingOut] = useState(false);
-  const citySearch = useExploreCitySearch(authReady && isAuthenticated && heroMode === "explore");
+  const citySearch = useExploreCitySearch(authReady && isAuthenticated && tab === "discover");
   const { results: searchResults, reset: resetCitySearch } = citySearch;
   const citySearchInput = useRef<HTMLInputElement>(null);
   const searchingCities = citySearch.status === "loading";
+  const exploreLocation = useExploreLocation(
+    authReady && isAuthenticated ? accountId : null,
+    tab === "discover"
+  );
+  const { city, status: locationStatus } = exploreLocation;
+
 
   useEffect(() => {
     const supabase = createClient();
@@ -155,7 +145,17 @@ export default function Home() {
       if (!mounted) return;
       setIsAuthenticated(Boolean(user));
       const nextAccountId=user?.id??null;
-      if(previousAccountId.current&&previousAccountId.current!==nextAccountId)setJourneyResult(null);
+      if(previousAccountId.current&&previousAccountId.current!==nextAccountId){
+        setJourneyResult(null);
+        setTab("discover");
+        weatherRequestId.current += 1;
+        setWeatherLocation(null);
+        setWeather(null);
+        setPlaces([]);
+        setLoadingWeather(false);
+        setLoadingPlaces(false);
+        setError("");
+      }
       previousAccountId.current=nextAccountId;
       setAccountId(nextAccountId);
       const interests = user?.user_metadata?.travel_preferences;
@@ -186,6 +186,14 @@ export default function Home() {
     return true;
   };
 
+  const openTab = (next: AppTab) => {
+    if (!requireLogin() || tab === next) return;
+    resetCitySearch();
+    // Leave a journey just as before: unmount its form and abort obsolete weather.
+    setJourneyResult(null);
+    setTab(next);
+  };
+
   async function logOut() {
     setLoggingOut(true);
     try {
@@ -195,7 +203,6 @@ export default function Home() {
       setIsAuthenticated(false);
       setAccountId(null);
       setJourneyResult(null);
-      setHeroMode("explore");
       setUserName(null);
       setTravelInterests([]);
       weatherRequestId.current += 1;
@@ -250,13 +257,13 @@ export default function Home() {
   // Read cached attractions immediately, then check the background queue
   // a bounded number of times. Cancel on a new location, refresh or logout.
   useEffect(() => {
-    if (!authReady || !isAuthenticated) return;
+    if (!authReady || !isAuthenticated || !city) return;
     void loadWeather(city);
     return () => { weatherRequestId.current += 1; };
   }, [city, loadWeather, authReady, isAuthenticated]);
 
   useEffect(() => {
-    if (!authReady || !isAuthenticated) return;
+    if (!authReady || !isAuthenticated || !city) return;
     const controller = new AbortController();
     let poll: ReturnType<typeof setTimeout> | undefined;
     let hideComplete: ReturnType<typeof setTimeout> | undefined;
@@ -347,77 +354,25 @@ export default function Home() {
   };
 
   const selectCity = (selected: City) => {
-    setCity({ ...selected });
+    exploreLocation.select(selected);
     setTab("discover");
   };
 
-  
-const useMyLocation = () => {
-  if (!requireLogin()) return;
-  resetCitySearch();
-  if (!navigator.geolocation) {
-    setError("Location is not supported by this browser.");
-    return;
-  }
+  const useMyLocation = () => {
+    if (!requireLogin()) return;
+    resetCitySearch();
+    setTab("discover");
+    setError("");
+    exploreLocation.request();
+  };
 
-  setError("");
-
-  navigator.geolocation.getCurrentPosition(
-    async (position) => {
-      const latitude = position.coords.latitude;
-      const longitude = position.coords.longitude;
-
-      try {
-        const response = await fetch(
-          `/api/reverse-geocode?lat=${latitude}&lon=${longitude}`
-        );
-
-        if (!response.ok) {
-          throw new Error("Unable to identify location");
-        }
-
-        const location = toDisplayCity(await response.json() as City);
-
-        setCity({
-          ...(location.sourceName ? { sourceName: location.sourceName } : {}),
-          ...(location.sourceState ? { sourceState: location.sourceState } : {}),
-          name: location.state
-            ? `${location.name}, ${location.state}`
-            : location.name,
-          country: location.country || "India",
-          latitude,
-          longitude,
-        });
-      } catch {
-        setCity({
-          name: `${latitude.toFixed(4)}, ${longitude.toFixed(4)}`,
-          country: "GPS coordinates",
-          latitude,
-          longitude,
-        });
-      }
-
-      resetCitySearch();
-      setTab("discover");
-    },
-    () => {
-      setError("Location access was denied or unavailable.");
-    },
-    {
-      enableHighAccuracy: true,
-      timeout: 15000,
-      maximumAge: 60000,
-    }
-  );
-};
-
-
+  // Never label a previous location's weather as the newly selected city.
+  const rankingWeather = city && weatherLocation === `${city.latitude}:${city.longitude}` ? weather : null;
   const recommendations = useMemo(
-    () => weather ? getRecommendations(weather) : [],
-    [weather]
+    () => rankingWeather ? getRecommendations(rankingWeather) : [],
+    [rankingWeather]
   );
 
-  const rankingWeather = weatherLocation === `${city.latitude}:${city.longitude}` ? weather : null;
   const rankingContext = useMemo(() => ({ preferences: travelInterests, weather: rankingWeather }), [travelInterests, rankingWeather]);
   const filteredPlaces = useMemo(() => {
     let result = [...places];
@@ -437,20 +392,6 @@ const useMyLocation = () => {
 
   const savedPlaces = places.filter((place) => saved.includes(place.id));
 
-  const totalBudget = useMemo(() => {
-    const travelCost =
-      transport === "car" ? 1200 :
-      transport === "bike" ? 500 :
-      transport === "train" ? 300 :
-      200;
-
-    return (
-      travelCost +
-      foodBudget * travellers * tripDays +
-      entryBudget * travellers
-    );
-  }, [transport, foodBudget, travellers, tripDays, entryBudget]);
-
   const openDirections = (place: Place) => {
     const url = `https://www.google.com/maps/dir/?api=1&destination=${place.latitude},${place.longitude}`;
     window.open(url, "_blank", "noopener,noreferrer");
@@ -460,7 +401,7 @@ const useMyLocation = () => {
     setRadius(value);
   };
 
-  const weatherCard = weather && (
+  const weatherCard = city && rankingWeather && (
     <section className="weather-card">
       <div className="weather-main">
         <div>
@@ -468,8 +409,8 @@ const useMyLocation = () => {
           <h2>{city.name}</h2>
           <p className="muted">{city.country}</p>
           <div className="temperature">
-            {getWeatherIcon(weather.current.code)}
-            {temperature(weather.current.temperature)}°
+            {getWeatherIcon(rankingWeather.current.code)}
+            {temperature(rankingWeather.current.temperature)}°
             <button
               className="unit-button"
               onClick={() => setUnit(unit === "C" ? "F" : "C")}
@@ -478,9 +419,9 @@ const useMyLocation = () => {
               °{unit === "C" ? "F" : "C"}
             </button>
           </div>
-          <p>{getWeatherDescription(weather.current.code)}</p>
+          <p>{getWeatherDescription(rankingWeather.current.code)}</p>
           <p className="muted">
-            Feels like {temperature(weather.current.feelsLike)}°{unit}
+            Feels like {temperature(rankingWeather.current.feelsLike)}°{unit}
           </p>
         </div>
 
@@ -488,17 +429,17 @@ const useMyLocation = () => {
           <div>
             <Thermometer size={18} />
             <span>Feels like</span>
-            <strong>{temperature(weather.current.feelsLike)}°</strong>
+            <strong>{temperature(rankingWeather.current.feelsLike)}°</strong>
           </div>
           <div>
             <Droplets size={18} />
             <span>Humidity</span>
-            <strong>{weather.current.humidity}%</strong>
+            <strong>{rankingWeather.current.humidity}%</strong>
           </div>
           <div>
             <Wind size={18} />
             <span>Wind</span>
-            <strong>{weather.current.windSpeed} km/h</strong>
+            <strong>{rankingWeather.current.windSpeed} km/h</strong>
           </div>
         </div>
       </div>
@@ -516,26 +457,7 @@ const useMyLocation = () => {
           </span>
         </Link>
 
-        <nav className="desktop-nav">
-          <button
-            className={tab === "discover" ? "nav-active" : ""}
-            onClick={() => { if (requireLogin()) {setHeroMode("explore");setJourneyResult(null);setTab("discover");} }}
-          >
-            Discover
-          </button>
-          <button
-            className={tab === "planner" ? "nav-active" : ""}
-            onClick={() => { if (requireLogin()) {setHeroMode("explore");setJourneyResult(null);setTab("planner");} }}
-          >
-            Trip planner
-          </button>
-          <button
-            className={tab === "saved" ? "nav-active" : ""}
-            onClick={() => { if (requireLogin()) {setHeroMode("explore");setJourneyResult(null);setTab("saved");} }}
-          >
-            Saved places
-          </button>
-        </nav>
+        <AppNavigation active={tab} onNavigate={openTab} layout="desktop" />
         <div className="auth-nav">
           {authReady && (isAuthenticated ? (
             <>
@@ -558,20 +480,17 @@ const useMyLocation = () => {
         </div>
       </header>
 
-      <section className="hero">
+      {(!isAuthenticated || tab !== "saved") && <section className={`hero${isAuthenticated && tab === "journey" ? " journey-hero" : ""}${isAuthenticated && tab === "journey" && journeyResult ? " journey-planned" : ""}`}>
         <div className="hero-content">
-          <div className="eyebrow">YOUR NEXT EXPERIENCE STARTS HERE</div>
-          <h1>Find the right place. At the right time.</h1>
-          <p>
-            Discover nearby attractions, understand the weather and plan
-            your next getaway.
-          </p>
-
-          <div className="journey-mode" aria-label="Search mode">
-            <button type="button" aria-pressed={heroMode === "explore"} onClick={() => {setHeroMode("explore");setJourneyResult(null);}}>Explore Places</button>
-            <button type="button" aria-pressed={heroMode === "journey" && isAuthenticated} onClick={() => { if (requireLogin()) {resetCitySearch();setHeroMode("journey");setTab("discover");} }}>Plan a Journey</button>
-          </div>
-          {heroMode === "journey" && isAuthenticated ? <JourneyPlanner initialOrigin={city} onResult={result=>{setJourneyResult(result);setJourneyDirection("outbound");setDismissed([]);setSelectedEvent(null);setPreferences(DEFAULT_STOP_PREFERENCES);}} /> : <div className="search-area">
+          {(!isAuthenticated || tab === "discover") && <>
+            <div className="eyebrow">YOUR NEXT EXPERIENCE STARTS HERE</div>
+            <h1>Find the right place. At the right time.</h1>
+            <p>
+              Discover nearby attractions, understand the weather and plan
+              your next getaway.
+            </p>
+          </>}
+          {tab === "journey" && isAuthenticated ? <JourneyPlanner key={accountId ?? "journey"} initialOrigin={city} onResult={result=>{setJourneyResult(result);setJourneyDirection("outbound");setDismissed([]);setSelectedEvent(null);setPreferences(DEFAULT_STOP_PREFERENCES);}} /> : <div className="search-area">
             <div className="search-autocomplete">
               <div className="search-box">
                 <Search size={20} />
@@ -582,12 +501,13 @@ const useMyLocation = () => {
                   onFocus={() => { if (authReady && !isAuthenticated) router.push("/login?next=%2F"); }}
                   onClick={() => { if (authReady && !isAuthenticated) router.push("/login?next=%2F"); }}
                   onChange={(event) => {
+                    exploreLocation.preferManual();
                     citySearch.edit(event.target.value);
                   }}
                   onKeyDown={(event) => {
                     if (event.key === "Enter" && !event.nativeEvent.isComposing) {
                       event.preventDefault();
-                      if (requireLogin()) void citySearch.submit(selectCity);
+                      if (requireLogin()) { exploreLocation.preferManual(); void citySearch.submit(selectCity); }
                     }
                     if (event.key === "Escape") {
                       citySearch.dismiss();
@@ -601,7 +521,7 @@ const useMyLocation = () => {
                   role="combobox"
                   autoComplete="off"
                 />
-                <button type="button" onClick={() => { if (requireLogin()) void citySearch.submit(selectCity); }}>
+                <button type="button" onClick={() => { if (requireLogin()) { exploreLocation.preferManual(); void citySearch.submit(selectCity); } }}>
                   Search
                 </button>
               </div>
@@ -614,7 +534,7 @@ const useMyLocation = () => {
                       role="option"
                       aria-selected={false}
                       key={`${result.name}-${result.latitude}-${index}`}
-                      onClick={() => { citySearch.choose(result); citySearchInput.current?.focus(); }}
+                      onClick={() => { exploreLocation.preferManual(); citySearch.choose(result); citySearchInput.current?.focus(); }}
                     >
                       <MapPin size={16} />
                       {result.name}, {result.state ? `${result.state}, ` : ""}
@@ -631,12 +551,15 @@ const useMyLocation = () => {
               )}
             </div>
 
-            <button className="location-button" onClick={useMyLocation}>
-              <Navigation size={16} /> Use my current location
+            <button className="location-button" onClick={useMyLocation} disabled={locationStatus === "locating"}>
+              <Navigation size={16} /> {locationStatus === "locating" ? "Finding your location…" : "Use my current location"}
             </button>
           </div>
 
           }
+          {authReady && isAuthenticated && tab === "discover" && city && locationMessage(locationStatus, true) && (
+            <p className="city-search-feedback" role="status">{locationMessage(locationStatus, true)}</p>
+          )}
           {error && <p className="error-message">{error}</p>}
           {!isAuthenticated && (
             <section className="guest-features" aria-label="What you can do with Mausam & Miles">
@@ -653,7 +576,7 @@ const useMyLocation = () => {
               <article className="guest-feature">
                 <CalendarDays size={28} aria-hidden="true" />
                 <h2>Plan with ease</h2>
-                <p>Plan your next getaway and estimate costs.</p>
+                <p>Plan your journey with weather insights.</p>
               </article>
             </section>
           )}
@@ -671,10 +594,10 @@ const useMyLocation = () => {
             <p>Explore responsibly. Check local conditions before travelling.</p>
           </footer>
         )}
-      </section>
+      </section>}
 
       <div className="content">
-        {authReady && isAuthenticated && heroMode === "journey" && <section id="journey-result" className="journey-output">
+        {authReady && isAuthenticated && tab === "journey" && <section id="journey-result" className="journey-output">
           {activeJourney && journeyResult ? <><h2>Your journey</h2>{journeyResult.inbound&&<div className="journey-metrics"><strong>{(journeyResult.outbound.distanceKm+journeyResult.inbound.distanceKm).toFixed(1)} km round trip</strong><strong>{journeyDuration((journeyResult.outbound.drivingSeconds+journeyResult.inbound.drivingSeconds)/60)} total driving</strong><strong>{journeyDate(journeyResult.outbound.departure)} – {journeyDate(journeyResult.inbound.arrival)}</strong></div>}{journeyResult.inbound && <div className="journey-direction"><button onClick={()=>setJourneyDirection("outbound")} aria-pressed={journeyDirection==="outbound"}>Outbound</button><button onClick={()=>setJourneyDirection("inbound")} aria-pressed={journeyDirection==="inbound"}>Return</button><button onClick={()=>setJourneyDirection("full")} aria-pressed={journeyDirection==="full"}>Full Journey</button></div>}
           {fullJourney && journeyResult.inbound ? <div className="journey-metrics"><strong>{journeyDuration((Date.parse(journeyResult.inbound.arrival)-Date.parse(journeyResult.outbound.departure))/60000)} total trip including destination stay</strong></div> : <div className="journey-metrics"><strong>{activeJourney.distanceKm.toFixed(1)} km</strong><strong>{journeyDuration(activeJourney.drivingSeconds/60)} driving</strong><strong>{journeyDuration((Date.parse(activeJourney.arrival)-Date.parse(activeJourney.departure))/60000)} total journey</strong></div>}
           <StopRecommendations journey={journeyResult} accountId={accountId??""} groups={groups} events={events} preferences={preferences} setPreferences={setPreferences} dismissed={dismissed} setDismissed={setDismissed}/>
@@ -688,7 +611,14 @@ const useMyLocation = () => {
           {fullJourney&&<p><span style={{color:"#176b64"}}>━ Outbound</span> · <span style={{color:"#5579ba"}}>┄ Return</span></p>}
           {showJourneyWeather&&<div className="journey-weather-legend">{[0,3,61,65,95,45,null].map(code=>{const c=condition(code===null?null:{code,temperature:null,rain:null,precipitation:null,wind:null,visibility:null,isDay:true});return <span key={String(code)}><i style={{background:c.color}}/>{c.label}</span>;})}<p>Hourly forecasts at estimated arrival times; route colours approximate conditions between samples. Forecasts beyond 16 days are unavailable. Not a road safety or traffic assessment. Weather: <a href="https://open-meteo.com/">Open-Meteo</a>.</p></div>}{journeyResult.notices.map(n=><p key={n} className="journey-notice">{n}</p>)}<p>Routing: <a href="https://openrouteservice.org/">openrouteservice by HeiGIT</a> · © <a href="https://www.openstreetmap.org/copyright">OpenStreetMap contributors</a> · <a href="https://creativecommons.org/licenses/by-sa/4.0/">CC BY-SA 4.0 route data</a> · Adapted for journey scheduling.</p></>:<p>Enter your journey details above to calculate your route.</p>}
         </section>}
-        {authReady && isAuthenticated && heroMode === "explore" && tab === "discover" && (
+        {authReady && isAuthenticated && tab === "discover" && !city && (
+          <section className="loading-card explore-location-card" role="status">
+            <MapPin size={26} aria-hidden="true" />
+            <h2>{locationStatus === "locating" ? "Finding your location" : "Choose a place to explore"}</h2>
+            <p>{locationMessage(locationStatus, false)}</p>
+          </section>
+        )}
+        {authReady && isAuthenticated && tab === "discover" && city && (
           <>
             <div className="section-heading">
               <div>
@@ -706,11 +636,11 @@ const useMyLocation = () => {
               </button>
             </div>
 
-            {loadingWeather && !weather ? (
+            {loadingWeather && !rankingWeather ? (
               <div className="loading-card">Loading weather...</div>
             ) : weatherCard}
 
-            {weather && (
+            {rankingWeather && (
               <>
                 <section className="section-block">
                   <div className="section-heading">
@@ -721,7 +651,7 @@ const useMyLocation = () => {
                   </div>
 
                   <div className="forecast-grid">
-                    {weather.daily.map((day) => (
+                    {rankingWeather.daily.map((day) => (
                       <div className="forecast-card" key={day.date}>
                         <strong>
                           {new Date(day.date + "T12:00:00").toLocaleDateString(
@@ -749,7 +679,7 @@ const useMyLocation = () => {
                   </div>
 
                   <div className="hourly-list">
-                    {weather.hourly.map((hour) => (
+                    {rankingWeather.hourly.map((hour) => (
                       <div className="hour-card" key={hour.time}>
                         <span>
                           {new Date(hour.time).toLocaleTimeString("en-IN", {
@@ -911,135 +841,9 @@ const useMyLocation = () => {
           </>
         )}
 
-        {authReady && isAuthenticated && tab === "planner" && (
-          <section className="section-block planner-section">
-            <div className="eyebrow">YOUR NEXT GETAWAY</div>
-            <h2>Plan your trip</h2>
-            <p className="muted">
-              Create a simple trip budget for a day out or a weekend.
-            </p>
-
-            <div className="planner-grid">
-              <div className="planner-card">
-                <CalendarDays size={23} />
-                <label htmlFor="days">Trip duration</label>
-                <select
-                  id="days"
-                  value={tripDays}
-                  onChange={(event) => setTripDays(Number(event.target.value))}
-                >
-                  <option value={1}>One day</option>
-                  <option value={2}>Two days</option>
-                  <option value={3}>Three days</option>
-                  <option value={4}>Four days</option>
-                  <option value={5}>Five days</option>
-                  <option value={7}>One week</option>
-                </select>
-              </div>
-
-              <div className="planner-card">
-                <span className="planner-emoji">👥</span>
-                <label htmlFor="travellers">Travellers</label>
-                <input
-                  id="travellers"
-                  type="number"
-                  min="1"
-                  max="20"
-                  value={travellers}
-                  onChange={(event) =>
-                    setTravellers(Math.max(1, Math.min(20, Number(event.target.value))))
-                  }
-                />
-              </div>
-
-              <div className="planner-card">
-                <Navigation size={23} />
-                <label htmlFor="transport">Transport</label>
-                <select
-                  id="transport"
-                  value={transport}
-                  onChange={(event) => setTransport(event.target.value)}
-                >
-                  <option value="car">Car — estimate ₹1,200</option>
-                  <option value="bike">Bike — estimate ₹500</option>
-                  <option value="train">Train — estimate ₹300</option>
-                  <option value="bus">Bus — estimate ₹200</option>
-                </select>
-              </div>
-
-              <div className="planner-card">
-                <Wallet size={23} />
-                <label htmlFor="food">Food budget per person / day</label>
-                <input
-                  id="food"
-                  type="number"
-                  min="0"
-                  step="100"
-                  value={foodBudget}
-                  onChange={(event) =>
-                    setFoodBudget(Math.max(0, Number(event.target.value)))
-                  }
-                />
-              </div>
-
-              <div className="planner-card">
-                <MapPin size={23} />
-                <label htmlFor="entry">Entry fees per person</label>
-                <input
-                  id="entry"
-                  type="number"
-                  min="0"
-                  step="50"
-                  value={entryBudget}
-                  onChange={(event) =>
-                    setEntryBudget(Math.max(0, Number(event.target.value)))
-                  }
-                />
-              </div>
-            </div>
-
-            <div className="budget-result">
-              <div>
-                <div className="eyebrow">ESTIMATED TRIP BUDGET</div>
-                <h2>₹{totalBudget.toLocaleString("en-IN")}</h2>
-                <p>
-                  Approximate total for {travellers} traveller(s) over {tripDays} day(s).
-                </p>
-              </div>
-              <div className="budget-breakdown">
-                <div>
-                  <span>Transport estimate</span>
-                  <strong>
-                    ₹{(transport === "car" ? 1200 :
-                      transport === "bike" ? 500 :
-                      transport === "train" ? 300 : 200).toLocaleString("en-IN")}
-                  </strong>
-                </div>
-                <div>
-                  <span>Food estimate</span>
-                  <strong>
-                    ₹{(foodBudget * travellers * tripDays).toLocaleString("en-IN")}
-                  </strong>
-                </div>
-                <div>
-                  <span>Entry fees estimate</span>
-                  <strong>
-                    ₹{(entryBudget * travellers).toLocaleString("en-IN")}
-                  </strong>
-                </div>
-              </div>
-            </div>
-
-            <p className="disclaimer">
-              These are illustrative planning estimates, not live quotes.
-              Actual fares, fuel costs, tolls, food prices and entry fees may vary.
-              The transport estimate is a simple allowance, not a route-based calculation.
-            </p>
-          </section>
-        )}
-
         {authReady && isAuthenticated && tab === "saved" && (
           <section className="section-block">
+            {error && <p className="error-message" role="alert">{error}</p>}
             <div className="eyebrow">YOUR PERSONAL COLLECTION</div>
             <h2>Saved places</h2>
             <p className="muted">
@@ -1087,26 +891,7 @@ const useMyLocation = () => {
         </footer>
       </div>
 
-      <nav className="mobile-nav">
-        <button
-          className={tab === "discover" ? "nav-active" : ""}
-          onClick={() => { if (requireLogin()) {setHeroMode("explore");setJourneyResult(null);setTab("discover");} }}
-        >
-          <Compass size={19} /> Discover
-        </button>
-        <button
-          className={tab === "planner" ? "nav-active" : ""}
-          onClick={() => { if (requireLogin()) {setHeroMode("explore");setJourneyResult(null);setTab("planner");} }}
-        >
-          <CalendarDays size={19} /> Plan
-        </button>
-        <button
-          className={tab === "saved" ? "nav-active" : ""}
-          onClick={() => { if (requireLogin()) {setHeroMode("explore");setJourneyResult(null);setTab("saved");} }}
-        >
-          <Heart size={19} /> Saved
-        </button>
-      </nav>
+      <AppNavigation active={tab} onNavigate={openTab} layout="mobile" />
     </main>
   );
 }
