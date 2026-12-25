@@ -8,7 +8,7 @@ export const runtime='nodejs';
 export const maxDuration=30;
 const reply=(body:object,status=200)=>NextResponse.json(body,{status,headers:{'Cache-Control':'private, no-store'}});
 type Place=Omit<NearbyPlace,'distanceKm'>;
-type PersonalRow={rating:number;categories:string[];community_places:{id:string;name:string;latitude:number;longitude:number}|{id:string;name:string;latitude:number;longitude:number}[]|null};
+type PersonalRow={rating:number|null;categories:string[];community_places:{id:string;name:string;latitude:number;longitude:number}|{id:string;name:string;latitude:number;longitude:number}[]|null};
 type CacheRow={cache_key:string;places:Place[];fetched_at:string|null;last_error:string|null};
 function distance(a:number,b:number,c:number,d:number){const r=Math.PI/180;return 6371*2*Math.asin(Math.min(1,Math.sqrt(Math.sin((c-a)*r/2)**2+Math.cos(a*r)*Math.cos(c*r)*Math.sin((d-b)*r/2)**2)));}
 function personalPlaces(rows:PersonalRow[],category:NearbyCategory):Place[]{
@@ -16,7 +16,7 @@ function personalPlaces(rows:PersonalRow[],category:NearbyCategory):Place[]{
   for(const row of rows){
     if(!row.categories?.includes(category))continue;
     const raw=row.community_places,place=Array.isArray(raw)?raw[0]:raw;
-    if(place)places.push({id:`personal:${place.id}`,name:place.name,latitude:Number(place.latitude),longitude:Number(place.longitude),kind:category,source:'Your recommendation',rating:row.rating});
+    if(place)places.push({id:`personal:${place.id}`,name:place.name,latitude:Number(place.latitude),longitude:Number(place.longitude),kind:category,source:'Your recommendation',rating:row.rating??undefined});
   }
   return places;
 }

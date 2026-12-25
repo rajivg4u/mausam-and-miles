@@ -1,9 +1,11 @@
 'use client';
-import {useState} from 'react';
+import {useMemo,useState} from 'react';
 import type { NearbyView } from '@/lib/nearby-batch-controller';
 import { isNearbyLookup, nearbyCategory } from '@/lib/nearby-batch-types';
 import { Heart, MapPin } from 'lucide-react';
-import type {RoutePoint} from '@/lib/journey-types';
+import NamedPlacePicker from './NamedPlacePicker';
+import {routeSearchWindow,routePlaceMatch,type NamedPlace} from '@/lib/named-place';
+import type {JourneyRoute,RoutePoint} from '@/lib/journey-types';
 import type {StopSuggestion} from '@/lib/stop-recommendations';
 const cats=[['breakfast','Breakfast'],['lunch','Lunch'],['dinner','Dinner'],['tea_coffee','Tea / coffee'],['rest','Rest break'],['overnight','Overnight'],['attraction','Attraction'],['fuel','Fuel'],['hidden_gem','Hidden gem'],['ev_charging','EV charging']];
 const facilities=[['restrooms','Restrooms'],['parking','Parking'],['vegetarian','Vegetarian'],['non_vegetarian','Non-vegetarian'],['family_friendly','Family friendly'],['accessible','Accessible'],['ev_charging','EV charging'],['open_late','Open late']];
@@ -26,11 +28,66 @@ function NearbyPlaces({nearby,valid}:{nearby?:NearbyView;valid:boolean}){
  </div>
  </div>;
 }
-export default function RecommendPlace({nearest,stop,nearby,onSaved}:{nearest:RoutePoint|undefined;stop:StopSuggestion;nearby?:NearbyView;onSaved:()=>void}){
+export default function RecommendPlace({route,nearest,stop,nearby,onSaved}:{route:JourneyRoute;nearest:RoutePoint|undefined;stop:StopSuggestion;nearby?:NearbyView;onSaved:()=>void}){
  const [open,setOpen]=useState(false),[busy,setBusy]=useState(false),[message,setMessage]=useState(''),[saved,setSaved]=useState(false);
- const [selected,setSelected]=useState([stop.kind==='rest'?'rest':stop.title==='Tea / coffee'?'tea_coffee':stop.title.toLowerCase()]);
+ const [selected,setSelected]=useState<string[]>([nearbyCategory(stop)]);
  const [features,setFeatures]=useState<string[]>([]);
- return <div className="contribution-area">{nearest&&<NearbyPlaces nearby={nearby} valid={isNearbyLookup({lat:nearest[0],lon:nearest[1],category:nearbyCategory(stop)})}/>}{saved&&<p className="contribution-note">Thank you for sharing a place you love!</p>}<button type="button" className="journey-secondary" aria-expanded={open} onClick={()=>setOpen(v=>!v)}>{open?'Cancel':<><Heart size={16} aria-hidden="true" style={{verticalAlign:'middle',marginRight:6,flexShrink:0}}/>Share your favourite place</>}</button>
- {open&&<form className="contribution-form" onSubmit={async e=>{e.preventDefault();if(busy)return;const f=new FormData(e.currentTarget);setBusy(true);setMessage('');try{const res=await fetch('/api/recommendations',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({name:f.get('name'),address:f.get('address'),latitude:Number(f.get('lat')),longitude:Number(f.get('lon')),categories:selected,facilities:features,rating:Number(f.get('rating')),cost_band:f.get('cost'),experience:f.get('experience'),visited_on:f.get('visited'),visibility:f.get('visibility'),confirmedLocation:f.get('confirm')==='on'})});const data=await res.json();if(!res.ok)throw new Error(data.error||'Unable to save.');setSaved(true);setOpen(false);onSaved();setMessage(f.get('visibility')==='public'?'Your favourite place has been saved and will be shared with the community after review.':'Your favourite place has been saved privately.');}catch(err){setMessage(err instanceof Error?err.message:'Unable to save.');}finally{setBusy(false);}}}>
- <fieldset disabled={busy}><legend>Share a place you love</legend><label>Place name<input name="name" required maxLength={160}/></label><label>Address / town<input name="address" maxLength={500}/></label><p>Approximate break area: {nearest?`${nearest[0].toFixed(5)}, ${nearest[1].toFixed(5)}`:'Unavailable'}. Enter the actual place coordinates, not the estimated break location.</p><div className="journey-grid"><label>Latitude<input name="lat" type="number" step="any" min={-90} max={90} required/></label><label>Longitude<input name="lon" type="number" step="any" min={-180} max={180} required/></label></div><label className="contribution-check"><input name="confirm" type="checkbox" required/> I have checked the actual place location.</label><strong>Recommended for</strong><div className="contribution-options">{cats.map(([v,l])=><label key={v}><input type="checkbox" checked={selected.includes(v)} onChange={e=>setSelected(old=>e.target.checked?[...old,v]:old.filter(x=>x!==v))}/>{l}</label>)}</div><label>Rating<select name="rating" required defaultValue=""><option value="" disabled>Select rating</option>{[1,2,3,4,5].map(n=><option key={n}>{n}</option>)}</select></label><label>Approximate cost per person<select name="cost">{costs.map(([v,l])=><option key={v} value={v}>{l}</option>)}</select></label><strong>Facilities</strong><div className="contribution-options">{facilities.map(([v,l])=><label key={v}><input type="checkbox" checked={features.includes(v)} onChange={e=>setFeatures(old=>e.target.checked?[...old,v]:old.filter(x=>x!==v))}/>{l}</label>)}</div><label>What did you love about this place?<textarea placeholder="Tell us what made this place special for you…" name="experience" maxLength={2000} rows={3}/></label><label>Visit date (optional)<input name="visited" type="date" max={new Date().toISOString().slice(0,10)}/></label><label>Who would you like to share this with?<select name="visibility" defaultValue="private"><option value="private">Only me</option><option value="public">Share with community (pending review)</option></select></label><button className="journey-secondary" disabled={busy||!selected.length} type="submit">{busy?'Saving…':<><Heart size={16} aria-hidden="true" style={{verticalAlign:'middle',marginRight:6,flexShrink:0}}/>Save your favourite place</>}</button></fieldset></form>}{message&&<p role="status">{message}</p>}</div>;
+ const [place,setPlace]=useState<NamedPlace|null>(null);
+ const [visibility,setVisibility]=useState("private");
+ const window=useMemo(()=>open?routeSearchWindow(route,stop.distanceKm):null,[open,route,stop.distanceKm]);
+ const selectedPlace=place&&routePlaceMatch(window,[place.latitude,place.longitude])?place:null;
+ function resetForm() {
+   setPlace(null);setSelected([nearbyCategory(stop)]);setFeatures([]);setVisibility("private");
+ }
+ return <div className="contribution-area">
+  {nearest&&<NearbyPlaces nearby={nearby} valid={isNearbyLookup({lat:nearest[0],lon:nearest[1],category:nearbyCategory(stop)})}/>}
+  {saved&&<p className="contribution-note">Thank you for sharing a place you love!</p>}
+  <button type="button" className="journey-secondary" aria-expanded={open} disabled={busy} onClick={()=>{if(open)resetForm();setOpen(v=>!v);setMessage('');setSaved(false);}}>
+    {open?'Cancel':<><Heart size={16} aria-hidden="true" style={{verticalAlign:'middle',marginRight:6,flexShrink:0}}/>Share your favourite place</>}
+  </button>
+  {open&&<form className="contribution-form" onSubmit={async e=>{
+    e.preventDefault();if(busy||!selectedPlace||!selected.length)return;
+    const f=new FormData(e.currentTarget);setBusy(true);setMessage('');
+    try{
+      const rating=f.get('rating');
+      const res=await fetch('/api/recommendations',{method:'POST',headers:{'Content-Type':'application/json'},
+        body:JSON.stringify({
+          name:selectedPlace.name,address:selectedPlace.address,latitude:selectedPlace.latitude,longitude:selectedPlace.longitude,
+          categories:selected,facilities:features,rating:rating?Number(rating):null,
+          cost_band:f.get('cost')||'not_applicable',experience:f.get('experience')||'',
+          visited_on:f.get('visited')||null,visibility,confirmedLocation:true
+        })
+      });
+      const data=await res.json();if(!res.ok)throw new Error(data.error||'Unable to save.');
+      setSaved(true);setOpen(false);resetForm();onSaved();
+      setMessage(visibility==='public'?'Your favourite place has been saved and will be shared with the community after review.':'Your favourite place has been saved privately.');
+    }catch(err){setMessage(err instanceof Error?err.message:'Unable to save.');}finally{setBusy(false);}
+  }}>
+    <fieldset disabled={busy}>
+      <legend>Find your favourite place</legend>
+      <NamedPlacePicker key={JSON.stringify(window)} window={window} value={selectedPlace} onSelect={next=>{if(!next&&place){setSelected([nearbyCategory(stop)]);setFeatures([]);setVisibility("private");}setPlace(next);}} disabled={busy}/>
+      {selectedPlace&&<>
+        <small className="contribution-defaults">{selected.length ? cats.filter(([v])=>selected.includes(v)).map(([,label])=>label).join(', ') : 'Choose at least one recommendation category'} · {visibility==='private'?'Only me':'Community (pending review)'}</small>
+        <details className="contribution-details">
+          <summary>Add recommendation details (optional)</summary>
+          <div className="contribution-detail-fields">
+            <strong>Recommended for</strong>
+            <div className="contribution-options">{cats.map(([v,l])=><label key={v}><input type="checkbox" checked={selected.includes(v)} onChange={e=>setSelected(old=>e.target.checked?[...old,v]:old.filter(x=>x!==v))}/>{l}</label>)}</div>
+            <label>Your rating (optional)<select name="rating" defaultValue=""><option value="">Not rated</option>{[1,2,3,4,5].map(n=><option key={n} value={n}>{n}</option>)}</select></label>
+            <label>Approximate cost per person<select name="cost" defaultValue="not_applicable">{costs.map(([v,l])=><option key={v} value={v}>{l}</option>)}</select></label>
+            <strong>Facilities</strong><div className="contribution-options">{facilities.map(([v,l])=><label key={v}><input type="checkbox" checked={features.includes(v)} onChange={e=>setFeatures(old=>e.target.checked?[...old,v]:old.filter(x=>x!==v))}/>{l}</label>)}</div>
+            <label>What did you love about this place?<textarea placeholder="Tell us what made this place special for you…" name="experience" maxLength={2000} rows={3}/></label>
+            <label>Visit date (optional)<input name="visited" type="date" max={new Date().toISOString().slice(0,10)}/></label>
+            <label>Who would you like to share this with?<select name="visibility" value={visibility} onChange={e=>setVisibility(e.target.value)}><option value="private">Only me</option><option value="public">Share with community (pending review)</option></select></label>
+          </div>
+        </details>
+        <button className="journey-secondary contribution-save" disabled={busy||!selected.length} type="submit">
+          {busy?'Saving…':<><Heart size={16} aria-hidden="true"/>Save your favourite place</>}
+        </button>
+        <small>Saving a favourite informs your nearby recommendations. It does not change the current route.</small>
+      </>}
+    </fieldset>
+  </form>}
+  {message&&<p role="status">{message}</p>}
+ </div>;
 }

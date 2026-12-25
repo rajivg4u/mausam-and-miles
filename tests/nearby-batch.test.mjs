@@ -199,3 +199,11 @@ test('session rejection discards earlier private results and stops remaining act
  assert.equal(cached.get(nearbyKey(query(1))).status,'error');
  await h.advance(90000);assert.equal(h.calls.length,2);
 });
+test('unrated private favourites still appear first for their category without a fabricated rating',async()=>{
+ const a=query(0,'dinner'),own=[{rating:null,categories:['dinner'],community_places:{id:'unrated',name:'Favourite highway stop',latitude:a.lat,longitude:a.lon}}];
+ const h=server({own,rows:[hit(a)]});
+ const result=(await (await h.run([a])).json()).results[0];
+ assert.equal(result.places[0].source,'Your recommendation');
+ assert.equal(result.places[0].name,'Favourite highway stop');
+ assert.equal(Object.hasOwn(result.places[0],'rating'),false);
+});

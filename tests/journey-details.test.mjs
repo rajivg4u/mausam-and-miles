@@ -109,7 +109,7 @@ test('round-trip details count return stops and retain the return plan after reo
   let tree=h.prepare();select(tree,'Journey type').props.onChange(event('round'));
   tree=h.render();input(tree,'Return departure (IST)').props.onChange(event(departureIn(3)));
   tree=h.render();select(tree,'Return journey stops').props.onChange(event('custom'));
-  tree=h.render();descendants(tree,n=>n.type==='button'&&childText(n.props.children)==='+ Add stop').at(-1).props.onClick();
+  tree=h.render();button(tree,'+ Add return stop').props.onClick();
   tree=h.render();place(tree,'Stop location').props.onChange(stop);
   await h.submit();tree=h.render();
   const toggle=summary(tree);
@@ -141,4 +141,142 @@ test('collapsed card removes the large hero gap, preserves hidden form, and leav
   assert.match(planner,/detailsButton\.current\?\.scrollIntoView/);
   assert.match(page,/loadJourneyWeather\(routes,controller\.signal,apply\)/);
   assert.match(page,/<StopRecommendations journey=\{journeyResult\}/);
+});
+
+// V4.4.6: exercise both stop editors through the actual planner handlers.
+const cards=(tree,leg)=>descendants(tree,n=>n.props.className==='journey-stop journey-stop-card'&&n.props['aria-label'].startsWith(leg+' stop '));
+const fields=card=>descendants(card,n=>n.props.className==='journey-grid journey-stop-fields')[0];
+const action=(card,label)=>descendants(card,n=>n.type==='button'&&n.props['aria-label']===label)[0];
+const selectStop=(h,leg,index,location)=>place(cards(h.render(),leg)[index],'Stop location').props.onChange(location);
+const addStop=(h,leg)=>button(h.render(),'+ Add '+leg+' stop').props.onClick();
+const roundTrip=h=>{
+  let tree=h.prepare();select(tree,'Journey type').props.onChange(event('round'));
+  tree=h.render();input(tree,'Return departure (IST)').props.onChange(event(departureIn(3)));
+  select(h.render(),'Return journey stops').props.onChange(event('custom'));
+};
+const kurnool=city('Kurnool',15.83,78.04);
+const anantapur=city('Anantapur',14.68,77.6);
+for(const leg of ['outbound','return']){
+  test(leg+' editor: add below existing cards, collapse complete stops, keep values on expansion and submit',async()=>{
+    const h=harness(()=>response(route));roundTrip(h);
+    if(leg==='return'){addStop(h,'outbound');selectStop(h,'outbound',0,stop);}
+    else {addStop(h,'return');selectStop(h,'return',0,stop);}
+    addStop(h,leg);selectStop(h,leg,0,kurnool);
+    let [first]=cards(h.render(),leg);
+    select(first,'Purpose').props.onChange(event('overnight'));
+    first=cards(h.render(),leg)[0];
+    input(first,'Number of nights').props.onChange(event('2'));
+    input(first,'Resume journey at (IST)').props.onChange(event('07:15'));
+    addStop(h,leg);
+    let tree=h.render(),[a,b]=cards(tree,leg);
+    assert.equal(fields(a).props.hidden,true);
+    assert.equal(fields(b).props.hidden,false);
+    assert.match(childText(a),/Kurnool/);
+    assert.match(childText(a),/Overnight stay · 2 nights · Resume 07:15 IST/);
+    assert.equal(a.props.tabIndex,-1);assert.notEqual(a.props.id,b.props.id);
+    const editor=descendants(tree,n=>n.props.className==='journey-stop-editor'&&n.props['aria-label']=== (leg==='outbound'?'Outbound stops':'Return stops'))[0];
+    const children=descendants(editor,n=>n.props.className==='journey-stop journey-stop-card'||n.props.className==='journey-secondary journey-add-stop');
+    assert.equal(children.at(-1),button(tree,'+ Add '+leg+' stop'));
+    const before=h.results.length;
+    const expand=action(a,'Expand '+leg+' stop 1');
+    assert.equal(expand.props['aria-expanded'],false);
+    assert.equal(expand.props['aria-controls'],fields(a).props.id);
+    expand.props.onClick();a=cards(h.render(),leg)[0];
+    assert.equal(fields(a).props.hidden,false);
+    assert.equal(place(a,'Stop location').props.value.name,'Kurnool');
+    assert.equal(input(a,'Number of nights').props.value,2);
+    assert.equal(input(a,'Resume journey at (IST)').props.value,'07:15');
+    action(a,'Collapse '+leg+' stop 1').props.onClick();
+    assert.equal(h.results.length,before);assert.equal(h.calls.length,0);
+    selectStop(h,leg,1,anantapur);
+    await h.submit();
+    const draft=h.calls[0],stops=draft[leg==='outbound'?'stops':'returnStops'];
+    assert.equal(stops.length,2);
+    assert.deepEqual(stops.map(s=>s.location.name),['Kurnool','Anantapur']);
+    assert.equal(stops[0].nights,2);assert.equal(stops[0].resumeTime,'07:15');
+  });
+  test(leg+' editor: incomplete/invalid fields remain visible when adding another stop',()=>{
+    const h=harness(()=>response(route));roundTrip(h);
+    addStop(h,leg);addStop(h,leg);
+    let [a,b]=cards(h.render(),leg);
+    assert.equal(fields(a).props.hidden,false);
+    assert.equal(fields(b).props.hidden,false);
+    assert.equal(action(a,'Collapse '+leg+' stop 1'),undefined);
+    selectStop(h,leg,0,kurnool);
+    a=cards(h.render(),leg)[0];
+    input(a,'Duration (minutes)').props.onChange(event('12')); // step mismatch
+    selectStop(h,leg,1,anantapur);
+    addStop(h,leg);
+    [a,b]=cards(h.render(),leg);
+    assert.equal(fields(a).props.hidden,false);
+    assert.equal(fields(b).props.hidden,true);
+    assert.equal(action(a,'Collapse '+leg+' stop 1'),undefined);
+    input(a,'Duration (minutes)').props.onChange(event('15'));
+    a=cards(h.render(),leg)[0];
+    select(a,'Purpose').props.onChange(event('overnight'));
+    a=cards(h.render(),leg)[0];
+    input(a,'Resume journey at (IST)').props.onChange(event(''));
+    addStop(h,leg);
+    a=cards(h.render(),leg)[0];
+    assert.equal(fields(a).props.hidden,false);
+  });
+  test(leg+' editor: icon controls respect boundaries, reorder/remove by stable ID, keep other leg intact',()=>{
+    const h=harness(()=>response(route));roundTrip(h);
+    const other=leg==='outbound'?'return':'outbound';
+    addStop(h,other);selectStop(h,other,0,stop);
+    addStop(h,leg);selectStop(h,leg,0,kurnool);
+    addStop(h,leg);selectStop(h,leg,1,anantapur);
+    let [a,b]=cards(h.render(),leg);
+    assert.equal(action(a,'Move '+leg+' stop 1 up').props.disabled,true);
+    assert.equal(action(b,'Move '+leg+' stop 2 down').props.disabled,true);
+    const aId=a.props.id,bId=b.props.id;
+    action(b,'Move '+leg+' stop 2 up').props.onClick();
+    [a,b]=cards(h.render(),leg);
+    assert.equal(a.props.id,bId);assert.equal(b.props.id,aId);
+    assert.equal(fields(b).props.hidden,true);
+    assert.equal(place(a,'Stop location').props.value.name,'Anantapur');
+    action(a,'Remove '+leg+' stop 1').props.onClick();
+    assert.equal(cards(h.render(),leg).length,1);
+    assert.equal(cards(h.render(),leg)[0].props.id,aId);
+    assert.equal(cards(h.render(),other).length,1);
+    assert.equal(place(cards(h.render(),other)[0],'Stop location').props.value.name,'Guntur');
+  });
+}
+test('reverse return copies stops independently; direct return clears only return stops',async()=>{
+  const h=harness(()=>response(route));roundTrip(h);
+  addStop(h,'outbound');selectStop(h,'outbound',0,kurnool);
+  addStop(h,'outbound');selectStop(h,'outbound',1,anantapur);
+  select(h.render(),'Return journey stops').props.onChange(event('reverse'));
+  let tree=h.render(),out=cards(tree,'outbound'),back=cards(tree,'return');
+  assert.deepEqual(back.map(c=>place(c,'Stop location').props.value.name),['Anantapur','Kurnool']);
+  assert.equal(new Set([...out,...back].map(c=>c.props.id)).size,4);
+  assert.ok(back.every(c=>fields(c).props.hidden));
+  action(back[0],'Expand return stop 1').props.onClick();
+  selectStop(h,'return',0,stop);
+  assert.equal(place(cards(h.render(),'outbound')[1],'Stop location').props.value.name,'Anantapur');
+  await h.submit();
+  assert.deepEqual(h.calls[0].stops.map(s=>s.location.name),['Kurnool','Anantapur']);
+  assert.deepEqual(h.calls[0].returnStops.map(s=>s.location.name),['Guntur','Kurnool']);
+  select(h.render(),'Return journey stops').props.onChange(event('direct'));
+  assert.equal(cards(h.render(),'return').length,0);
+  assert.equal(cards(h.render(),'outbound').length,2);
+  await h.submit();assert.equal(h.calls[1].returnMode,'direct');assert.deepEqual(h.calls[1].returnStops,[]);
+});
+test('stop limit still allows 20 for each direction, independently',()=>{
+  const h=harness(()=>response(route));roundTrip(h);
+  for(const leg of ['outbound','return']){
+    for(let i=0;i<20;i++)addStop(h,leg);
+    assert.equal(cards(h.render(),leg).length,20);
+    assert.equal(button(h.render(),'+ Add '+leg+' stop').props.disabled,true);
+    addStop(h,leg);assert.equal(cards(h.render(),leg).length,20);
+  }
+});
+test('newly added stop is focused and scrolled after rendering; reduced-motion and hidden-field styling are respected',()=>{
+  const planner=source('components/JourneyPlanner.tsx'),css=source('app/globals.css');
+  assert.match(planner,/requestAnimationFrame\(\(\)=>\{\s*const card=document\.getElementById\(`journey-stop-\$\{newStopId\}`\)/);
+  assert.match(planner,/card\.focus\(\{preventScroll:true\}\)/);
+  assert.match(planner,/card\.scrollIntoView\([\s\S]*?prefers-reduced-motion: reduce/);
+  assert.match(planner,/setNewStopId\(id\)/);
+  assert.match(css,/\.journey-stop-fields\[hidden\]\s*\{\s*display: none/);
+  assert.match(css,/\.journey-stop-action\s*\{[^}]*width: 44px;[^}]*height: 44px;/);
 });

@@ -1,6 +1,6 @@
 "use client";
 import { useEffect, useRef, useState } from "react";
-import { ChevronDown, Route } from "lucide-react";
+import { ArrowDown, ArrowUp, ChevronDown, Route, Trash2 } from "lucide-react";
 import type { City } from "@/lib/types";
 import { toDisplayCity } from "@/lib/city-display";
 import { useCitySearch } from "@/lib/use-city-search";
@@ -20,6 +20,24 @@ function PlaceInput({ label, value, onChange }: { label: string; value: City | n
   </div>;
 }
 const purposes: Record<StopPurpose,string> = {break:"Short break",food:"Food break",sightseeing:"Sightseeing",overnight:"Overnight stay",fuel:"Fuel stop",charging:"EV charging"};
+// A hidden required field must already be valid. Keep incomplete stops open,
+// including invalid durations or overnight times, so native validation can focus them.
+function canCollapseStop(stop: JourneyStop) {
+  const city=stop.location;
+  if (!city || !city.name || city.name.length>200 || city.country!=="India" ||
+      !Number.isFinite(city.latitude) || Math.abs(city.latitude)>90 ||
+      !Number.isFinite(city.longitude) || Math.abs(city.longitude)>180) return false;
+  return stop.purpose==="overnight"
+    ? Number.isInteger(stop.nights) && stop.nights>=1 && stop.nights<=7 &&
+      /^([01]\d|2[0-3]):[0-5]\d$/.test(stop.resumeTime)
+    : Number.isInteger(stop.durationMinutes) && stop.durationMinutes>=5 &&
+      stop.durationMinutes<=10080 && stop.durationMinutes%5===0;
+}
+function stopDescription(stop:JourneyStop) {
+  return stop.purpose==="overnight"
+    ? `${purposes[stop.purpose]} · ${stop.nights} ${stop.nights===1?"night":"nights"} · Resume ${stop.resumeTime} IST`
+    : `${purposes[stop.purpose]} · ${stop.durationMinutes} min`;
+}
 function indiaNow() { return new Date(Date.now()+330*60000).toISOString().slice(0,16); }
 function journeySummaryDate(value: string) {
   return new Date(value + "+05:30").toLocaleDateString("en-GB", {
@@ -102,17 +120,91 @@ export default function JourneyPlanner({ initialOrigin, onResult }: { initialOri
   }
   useEffect(()=>()=>{requestId.current++;if(advisoryTimer.current!==null)clearTimeout(advisoryTimer.current);},[]);
   const nextId=useRef(1);
+  const [collapsedStops,setCollapsedStops]=useState<Set<number>>(()=>new Set());
+  const [newStopId,setNewStopId]=useState<number|null>(null);
+  useEffect(()=>{
+    if(newStopId===null) return;
+    const frame=requestAnimationFrame(()=>{
+      const card=document.getElementById(`journey-stop-${newStopId}`);
+      if(!card) return;
+      // Focus the card rather than a field to avoid opening the mobile keyboard.
+      card.focus({preventScroll:true});
+      card.scrollIntoView({
+        block:"start",behavior:window.matchMedia("(prefers-reduced-motion: reduce)").matches?"instant":"smooth"
+      });
+    });
+    return ()=>cancelAnimationFrame(frame);
+  },[newStopId]);
   function chooseReturnMode(mode: ReturnMode | "") {
     setReturnMode(mode); setDraft(null);
-    if(mode==="reverse") setReturnStops([...stops].reverse().map(s=>({...s,id:nextId.current++,location:s.location?{...s.location}:null})));
-    else if(mode==="direct") setReturnStops([]);
+    if(mode==="reverse" || mode==="direct") {
+      const discarded=new Set(returnStops.map(s=>s.id));
+      setCollapsedStops(old=>new Set([...old].filter(id=>!discarded.has(id))));
+      setNewStopId(null);
+      const copied=mode==="reverse"
+        ? [...stops].reverse().map(s=>({...s,id:nextId.current++,location:s.location?{...s.location}:null}))
+        : [];
+      setReturnStops(copied);
+      // Copied, completed stops can be reviewed as compact summaries.
+      if(copied.length) setCollapsedStops(old=>new Set([...old,...copied.filter(canCollapseStop).map(s=>s.id)]));
+    }
   }
-  function stopEditor(items:JourneyStop[], setter:typeof setStops, title:string) {
-    const updateStop=(id:number,patch:Partial<JourneyStop>)=>{setter(old=>old.map(s=>s.id===id?{...s,...patch}:s));setDraft(null);};
-    const move=(i:number,delta:number)=>{setDraft(null);setter(old=>{const copy=[...old];const j=i+delta;if(j>=0&&j<copy.length)[copy[i],copy[j]]=[copy[j],copy[i]];return copy;});};
-    return <><div className="journey-stop-heading"><h3>{title} ({items.length})</h3><button type="button" className="journey-secondary" disabled={items.length>=20} onClick={()=>{setDraft(null);setter(old=>[...old,{id:nextId.current++,location:null,purpose:"break",durationMinutes:30,nights:1,resumeTime:"06:30"}]);}}>+ Add stop</button></div>
-    <small>Select each stop location. Automatic suggestions will arrive in a later release.</small>
-    {items.map((s,i)=><div className="journey-stop" key={s.id}><div className="journey-stop-heading"><strong>Stop {i+1}</strong><button type="button" className="journey-secondary" disabled={i===0} onClick={()=>move(i,-1)}>Move up</button><button type="button" className="journey-secondary" disabled={i===items.length-1} onClick={()=>move(i,1)}>Move down</button><button type="button" className="journey-secondary" onClick={()=>{setDraft(null);setter(old=>old.filter(x=>x.id!==s.id));}}>Remove</button></div><div className="journey-grid"><PlaceInput label="Stop location" value={s.location} onChange={c=>{updateStop(s.id,{location:c});setDraft(null);}}/><label>Purpose<select value={s.purpose} onChange={e=>{const purpose=e.target.value as StopPurpose;updateStop(s.id,{purpose});}}>{Object.entries(purposes).map(([k,v])=><option key={k} value={k}>{v}</option>)}</select></label>{s.purpose==="overnight"?<><label>Number of nights<input type="number" min="1" max="7" step="1" required value={s.nights} onChange={e=>updateStop(s.id,{nights:Number(e.target.value)})}/></label><label>Resume journey at (IST)<input type="time" required value={s.resumeTime} onChange={e=>updateStop(s.id,{resumeTime:e.target.value})}/></label></>:<label>Duration (minutes)<input type="number" min="5" max="10080" step="5" required value={s.durationMinutes} onChange={e=>updateStop(s.id,{durationMinutes:Number(e.target.value)})}/></label>}</div></div>)}</>;
+  function stopEditor(items:JourneyStop[], setter:typeof setStops, title:string, leg:"outbound"|"return") {
+    const updateStop=(id:number,patch:Partial<JourneyStop>)=>{
+      setter(old=>old.map(s=>s.id===id?{...s,...patch}:s));setDraft(null);
+    };
+    const move=(id:number,delta:number)=>{
+      setDraft(null);
+      setter(old=>{
+        const i=old.findIndex(s=>s.id===id),j=i+delta;
+        if(i<0||j<0||j>=old.length) return old;
+        const copy=[...old];[copy[i],copy[j]]=[copy[j],copy[i]];return copy;
+      });
+    };
+    const remove=(id:number)=>{
+      setDraft(null);setter(old=>old.filter(x=>x.id!==id));
+      setCollapsedStops(old=>{const next=new Set(old);next.delete(id);return next;});
+    };
+    const add=()=>{
+      if(items.length>=20) return;
+      const id=nextId.current++;
+      setDraft(null);
+      setCollapsedStops(old=>new Set([...old,...items.filter(canCollapseStop).map(s=>s.id)]));
+      setter(old=>[...old,{id,location:null,purpose:"break",durationMinutes:30,nights:1,resumeTime:"06:30"}]);
+      setNewStopId(id);
+    };
+    return <section className="journey-stop-editor" aria-label={title}>
+      <h3>{title} ({items.length})</h3>
+      {items.map((s,i)=>{
+        const complete=canCollapseStop(s);
+        const collapsed=complete&&collapsedStops.has(s.id);
+        const stopLabel=`${leg} stop ${i+1}`;
+        const fieldId=`journey-stop-fields-${s.id}`;
+        return <div className="journey-stop journey-stop-card" key={s.id} id={`journey-stop-${s.id}`} tabIndex={-1} role="group" aria-label={stopLabel}>
+          <div className="journey-stop-header">
+            {complete?<button type="button" className="journey-stop-toggle" aria-label={`${collapsed?"Expand":"Collapse"} ${stopLabel}`} aria-expanded={!collapsed} aria-controls={fieldId} onClick={()=>setCollapsedStops(old=>{
+              const next=new Set(old);if(next.has(s.id))next.delete(s.id);else next.add(s.id);return next;
+            })}><strong>Stop {i+1}</strong><ChevronDown size={18} aria-hidden="true"/></button>:<strong className="journey-stop-title">Stop {i+1}</strong>}
+            <div className="journey-stop-actions">
+              <button type="button" className="journey-stop-action" disabled={i===0} aria-label={`Move ${stopLabel} up`} title="Move up" onClick={()=>move(s.id,-1)}><ArrowUp size={19} aria-hidden="true"/></button>
+              <button type="button" className="journey-stop-action" disabled={i===items.length-1} aria-label={`Move ${stopLabel} down`} title="Move down" onClick={()=>move(s.id,1)}><ArrowDown size={19} aria-hidden="true"/></button>
+              <button type="button" className="journey-stop-action journey-stop-delete" aria-label={`Remove ${stopLabel}`} title="Remove stop" onClick={()=>remove(s.id)}><Trash2 size={19} aria-hidden="true"/></button>
+            </div>
+          </div>
+          {collapsed&&<div className="journey-stop-summary"><strong>{s.location!.name}</strong><small>{stopDescription(s)}</small></div>}
+          <div className="journey-grid journey-stop-fields" id={fieldId} hidden={collapsed}>
+            <PlaceInput label="Stop location" value={s.location} onChange={c=>updateStop(s.id,{location:c})}/>
+            <label>Purpose<select value={s.purpose} onChange={e=>{const purpose=e.target.value as StopPurpose;updateStop(s.id,{purpose});}}>{Object.entries(purposes).map(([k,v])=><option key={k} value={k}>{v}</option>)}</select></label>
+            {s.purpose==="overnight"?<>
+              <label>Number of nights<input type="number" min="1" max="7" step="1" required value={s.nights} onChange={e=>updateStop(s.id,{nights:Number(e.target.value)})}/></label>
+              <label>Resume journey at (IST)<input type="time" required value={s.resumeTime} onChange={e=>updateStop(s.id,{resumeTime:e.target.value})}/></label>
+            </>:<label>Duration (minutes)<input type="number" min="5" max="10080" step="5" required value={s.durationMinutes} onChange={e=>updateStop(s.id,{durationMinutes:Number(e.target.value)})}/></label>}
+          </div>
+        </div>;
+      })}
+      <button type="button" className="journey-secondary journey-add-stop" disabled={items.length>=20} onClick={add}>+ Add {leg} stop</button>
+      {items.length>=20&&<small>Maximum 20 stops per journey direction.</small>}
+    </section>;
   }
   async function locate() {
     if (!navigator.geolocation) {setMessage("Location is unavailable on this device.");return;}
@@ -158,7 +250,7 @@ export default function JourneyPlanner({ initialOrigin, onResult }: { initialOri
     if(origin.latitude===destination.latitude&&origin.longitude===destination.longitude){setMessage("Choose a different destination.");return;}
     if(departure<indiaNow()){setMessage("Choose a future departure time.");return;}
     if(round&&(!returnDeparture||returnDeparture<=departure)){setMessage("Return departure must be after outbound departure.");return;}
-    if(stops.some(s=>!s.location)){setMessage("Select a location for every stop. Automatic suggestions are coming later.");return;}
+    if(stops.some(s=>!s.location)){setMessage("Select a location for every stop.");return;}
     if(round&&(!returnMode||(returnMode!=="direct"&&(!returnStops.length||returnStops.some(s=>!s.location))))){setMessage("Choose a return stop preference and select every return stop, or choose direct return.");return;}
     const draft:JourneyDraft={origin,destination,departure,returnDeparture:round?returnDeparture:null,returnMode:round&&returnMode?returnMode:null,returnStops:round&&returnMode!=="direct"?returnStops:[],transport,travellers,stops,forecast,budget:null,maxDrivingHours,avoidNight,avoidTolls,interests,fuel};
     const legs=[...(needsWarning("Outbound",departure)?["Outbound"]:[]),...(round&&needsWarning("Return",returnDeparture)?["Return"]:[])];
@@ -175,8 +267,8 @@ export default function JourneyPlanner({ initialOrigin, onResult }: { initialOri
       <label>Travellers<input type="number" min="1" max="50" required value={travellers} onChange={e=>setTravellers(Number(e.target.value))}/></label>
     </div>
 
-    {stopEditor(stops,setStops,round?"Outbound stops":"Planned stops")}
-    {round&&<div className="journey-stop"><h3>Return journey</h3><p>{destination?.name??"Destination"} → {origin?.name??"Starting place"}</p><label>Return departure (IST)<input ref={returnDepartureRef} type="datetime-local" required value={returnDeparture} onChange={e=>{if(e.target.value.slice(0,10)!==returnDeparture.slice(0,10))delete acknowledgedDates.current.Return;setReturnDeparture(e.target.value);scheduleAdvisory("Return",e.target.value);}}/></label><label>Return journey stops<select required value={returnMode} onChange={e=>chooseReturnMode(e.target.value as ReturnMode|"")}><option value="">Choose return stop preference</option><option value="direct">Direct return — no planned stops</option><option value="reverse">Reuse outbound stops in reverse order</option><option value="custom">Plan different stops</option></select></label>{returnMode==="reverse"&&<small>Copied outbound stops are independent. Edit them below or switch modes to copy again.</small>}{(returnMode==="reverse"||returnMode==="custom")&&stopEditor(returnStops,setReturnStops,"Return stops")}</div>}
+    {stopEditor(stops,setStops,round?"Outbound stops":"Planned stops","outbound")}
+    {round&&<div className="journey-stop"><h3>Return journey</h3><p>{destination?.name??"Destination"} → {origin?.name??"Starting place"}</p><label>Return departure (IST)<input ref={returnDepartureRef} type="datetime-local" required value={returnDeparture} onChange={e=>{if(e.target.value.slice(0,10)!==returnDeparture.slice(0,10))delete acknowledgedDates.current.Return;setReturnDeparture(e.target.value);scheduleAdvisory("Return",e.target.value);}}/></label><label>Return journey stops<select required value={returnMode} onChange={e=>chooseReturnMode(e.target.value as ReturnMode|"")}><option value="">Choose return stop preference</option><option value="direct">Direct return — no planned stops</option><option value="reverse">Reuse outbound stops in reverse order</option><option value="custom">Plan different stops</option></select></label>{returnMode==="reverse"&&<small>Copied outbound stops are independent. Edit them below or switch modes to copy again.</small>}{(returnMode==="reverse"||returnMode==="custom")&&stopEditor(returnStops,setReturnStops,"Return stops","return")}</div>}
     <details><summary>Additional journey preferences</summary><div className="journey-grid"><label>Weather forecast<select value={forecast} onChange={e=>setForecast(e.target.value as JourneyDraft["forecast"])}><option value="smart">Smart — adaptive 25–50 km</option><option value="standard">Standard — 50 km</option><option value="detailed">Detailed — 25 km</option></select></label><label>Maximum daily driving hours<input type="number" min="1" max="24" required value={maxDrivingHours} onChange={e=>setMaxDrivingHours(Number(e.target.value))}/></label><label>Fuel type<select value={fuel} onChange={e=>setFuel(e.target.value)}>{["petrol","diesel","electric","hybrid","cng"].map(x=><option key={x}>{x}</option>)}</select></label></div><div className="journey-checks"><label><input type="checkbox" checked={avoidNight} onChange={e=>setAvoidNight(e.target.checked)}/> Avoid night driving</label><label><input type="checkbox" checked={avoidTolls} onChange={e=>setAvoidTolls(e.target.checked)}/> Avoid tolls</label>{["Hills","Beaches","Cities","Countryside"].map(x=><label key={x}><input type="checkbox" checked={interests.includes(x)} onChange={e=>setInterests(old=>e.target.checked?[...old,x]:old.filter(v=>v!==x))}/>{x}</label>)}</div></details>
     {message&&<div className="journey-error" role="alert">{message}</div>}
     <button className="journey-submit" type="submit" disabled={busy||locating}>{busy?"Calculating journey…":"Plan my journey"}</button>
