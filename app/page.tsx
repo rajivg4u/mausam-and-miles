@@ -690,6 +690,8 @@ export default function Home() {
 
             {rankingWeather && (
               <>
+                <HourlyConditions weather={rankingWeather} temperature={temperature} now={forecastNow}/>
+
                 <section className="section-block">
                   <div className="section-heading">
                     <div>
@@ -717,8 +719,6 @@ export default function Home() {
                     ))}
                   </div>
                 </section>
-
-                <HourlyConditions weather={rankingWeather} temperature={temperature} now={forecastNow}/>
               </>
             )}
 
