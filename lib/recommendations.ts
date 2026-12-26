@@ -5,7 +5,6 @@ import type { WeatherData, Place } from "./types";
 export type Recommendation = {
   title: string;
   description: string;
-  suitability: string;
   type: "outdoor" | "indoor" | "family";
 };
 
@@ -35,31 +34,29 @@ export function getRecommendations(
 ): Recommendation[] {
   const { temperature, rainProbability } = weather.hourly[0] ?? {
     temperature: weather.current.temperature,
-    rainProbability: 0
+    rainProbability: null
   };
 
-  const rainy = rainProbability >= 50;
+  const rainy = rainProbability !== null && rainProbability >= 50;
   const hot = temperature >= 35;
   const pleasant = temperature >= 20 && temperature <= 32;
 
+  // Return recommendations in descending preference for the upcoming forecast.
   if (rainy) {
     return [
       {
         title: "Explore indoor attractions",
         description: "Consider museums, galleries, indoor experiences and shopping.",
-        suitability: "Best option today",
         type: "indoor"
       },
       {
         title: "Plan a food trail",
         description: "Discover local restaurants and regional food experiences.",
-        suitability: "Rain-friendly",
         type: "family"
       },
       {
         title: "Keep outdoor travel flexible",
-        description: "Check local rainfall and road conditions before leaving.",
-        suitability: "Use caution",
+        description: "Check local rainfall and road conditions before leaving, and postpone outdoor trips if conditions are poor.",
         type: "outdoor"
       }
     ];
@@ -70,42 +67,36 @@ export function getRecommendations(
       {
         title: "Choose indoor experiences",
         description: "Museums, indoor attractions and air-conditioned venues are preferable.",
-        suitability: "Recommended",
         type: "indoor"
       },
       {
-        title: "Explore early morning",
-        description: "Visit outdoor attractions before temperatures rise.",
-        suitability: "Before 9 AM",
-        type: "outdoor"
+        title: "Plan a relaxed family outing",
+        description: "Prefer shaded or indoor venues with refreshments.",
+        type: "family"
       },
       {
-        title: "Plan a relaxed family outing",
-        description: "Prefer shaded parks and places with refreshments.",
-        suitability: "With precautions",
-        type: "family"
+        title: "Explore during cooler hours",
+        description: "Save outdoor attractions for a cooler period, such as before 9 AM, when conditions permit.",
+        type: "outdoor"
       }
     ];
   }
 
-  if (pleasant) {
+  if (pleasant && rainProbability !== null) {
     return [
       {
         title: "Explore nearby attractions",
         description: "Good conditions for sightseeing and outdoor exploration.",
-        suitability: "Highly suitable",
         type: "outdoor"
       },
       {
         title: "Plan a family outing",
         description: "Consider parks, gardens and cultural attractions.",
-        suitability: "Suitable",
         type: "family"
       },
       {
         title: "Discover local experiences",
-        description: "Explore heritage areas, viewpoints and local markets.",
-        suitability: "Suitable",
+        description: "Explore museums, cultural centres and covered local markets.",
         type: "indoor"
       }
     ];
@@ -113,22 +104,19 @@ export function getRecommendations(
 
   return [
     {
-      title: "Explore local attractions",
-      description: "Check the forecast for your chosen destination before travelling.",
-      suitability: "Check conditions",
-      type: "outdoor"
-    },
-    {
       title: "Consider indoor activities",
       description: "Museums, galleries and cultural venues are flexible options.",
-      suitability: "Alternative",
       type: "indoor"
     },
     {
       title: "Plan a family experience",
       description: "Choose attractions that suit the day's weather.",
-      suitability: "Flexible",
       type: "family"
+    },
+    {
+      title: "Explore local attractions",
+      description: "Check the forecast for your chosen destination before travelling.",
+      type: "outdoor"
     }
   ];
 }

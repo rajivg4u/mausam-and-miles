@@ -688,6 +688,16 @@ a {
 
 }
 
+.hour-card--current {
+  background: var(--mint);
+  border-color: #c9ded4;
+}
+
+.hour-card-now {
+  color: var(--primary);
+  font-weight: 700;
+}
+
 .hour-card svg {
 
   color: var(--orange);
@@ -764,15 +774,7 @@ a {
 
   font-size: 13px;
 
-  min-height: 62px;
-
-}
-
-.recommendation-card strong {
-
-  font-size: 11px;
-
-  color: var(--primary);
+  margin: 0;
 
 }
 
@@ -1339,12 +1341,6 @@ a {
   .recommendation-grid {
 
     grid-template-columns: 1fr;
-
-  }
-
-  .recommendation-card p {
-
-    min-height: auto;
 
   }
 

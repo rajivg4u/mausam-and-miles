@@ -9,6 +9,8 @@ import type { JourneyResult } from "@/lib/journey-types";
 import { attractionScore, qualityReview, rankAttractions, type AttractionSort } from "@/lib/attraction-ranking";
 import JourneyPlanner from "@/components/JourneyPlanner";
 import JourneyMetrics from "@/components/JourneyMetrics";
+import HourlyConditions from "@/components/HourlyConditions";
+import { forecastLocalHour, isForecastHourStale } from "@/lib/hourly-weather";
 import AppNavigation, { type AppTab } from "@/components/AppNavigation";
 import AttractionDiscoveryStatus from "@/components/AttractionDiscoveryStatus";
 import StopRecommendations from "@/components/StopRecommendations";
@@ -37,7 +39,6 @@ import {
   Thermometer,
   Wind,
   Droplets,
-  Sun,
   ExternalLink
 } from "lucide-react";
 
@@ -67,6 +68,8 @@ export default function Home() {
   const [weather, setWeather] = useState<WeatherData | null>(null);
   const [weatherLocation, setWeatherLocation] = useState<string | null>(null);
   const weatherRequestId = useRef(0);
+  const hourlyRefreshAttempt = useRef<string | null>(null);
+  const [hourlyClock, setHourlyClock] = useState<number | null>(null);
   const [places, setPlaces] = useState<Place[]>([]);
   const [radius, setRadius] = useState(10);
   const [tab, setTab] = useState<AppTab>("discover");
@@ -369,9 +372,42 @@ export default function Home() {
 
   // Never label a previous location's weather as the newly selected city.
   const rankingWeather = city && weatherLocation === `${city.latitude}:${city.longitude}` ? weather : null;
+  // Keep the rolling view current while Discover is open. At most one
+  // automatic request per destination/hour; do not poll hidden tabs.
+  useEffect(() => {
+    if (tab !== "discover" || !city || !rankingWeather || !authReady || !isAuthenticated) return;
+    const check = () => {
+      if (document.hidden) return;
+      const now = Date.now();
+      setHourlyClock(previous => previous !== null && Math.floor(previous / 60000) === Math.floor(now / 60000) ? previous : now);
+      if (loadingWeather || !isForecastHourStale(rankingWeather.hourlyStart, rankingWeather.utcOffsetSeconds, now)) return;
+      const hour = forecastLocalHour(now, rankingWeather.utcOffsetSeconds);
+      const key = `${city.latitude}:${city.longitude}:${hour}`;
+      if (hourlyRefreshAttempt.current === key) return;
+      hourlyRefreshAttempt.current = key;
+      void loadWeather(city);
+    };
+    check();
+    let timer: ReturnType<typeof setTimeout>;
+    const tick = () => {
+      check();
+      timer = setTimeout(tick, 60000 - Date.now() % 60000);
+    };
+    timer = setTimeout(tick, 60000 - Date.now() % 60000);
+    document.addEventListener("visibilitychange", check);
+    window.addEventListener("focus", check);
+    return () => {
+      clearTimeout(timer);
+      document.removeEventListener("visibilitychange", check);
+      window.removeEventListener("focus", check);
+    };
+  }, [tab,city,rankingWeather,authReady,isAuthenticated,loadingWeather,loadWeather]);
+  const forecastNow = hourlyClock ?? Date.now();
+  const currentForecastHour = rankingWeather
+    ? forecastLocalHour(forecastNow, rankingWeather.utcOffsetSeconds) : null;
   const recommendations = useMemo(
-    () => rankingWeather ? getRecommendations(rankingWeather) : [],
-    [rankingWeather]
+    () => rankingWeather ? getRecommendations({...rankingWeather,hourly:rankingWeather.hourly.filter(hour=>!currentForecastHour||hour.time>currentForecastHour)}) : [],
+    [rankingWeather,currentForecastHour]
   );
 
   const rankingContext = useMemo(() => ({ preferences: travelInterests, weather: rankingWeather }), [travelInterests, rankingWeather]);
@@ -682,29 +718,7 @@ export default function Home() {
                   </div>
                 </section>
 
-                <section className="section-block">
-                  <div className="section-heading">
-                    <div>
-                      <div className="eyebrow">NEXT 12 HOURS</div>
-                      <h2>Hourly conditions</h2>
-                    </div>
-                  </div>
-
-                  <div className="hourly-list">
-                    {rankingWeather.hourly.map((hour) => (
-                      <div className="hour-card" key={hour.time}>
-                        <span>
-                          {new Date(hour.time).toLocaleTimeString("en-IN", {
-                            hour: "numeric"
-                          })}
-                        </span>
-                        <Sun size={19} />
-                        <strong>{temperature(hour.temperature)}°</strong>
-                        <small>{hour.rainProbability}% rain</small>
-                      </div>
-                    ))}
-                  </div>
-                </section>
+                <HourlyConditions weather={rankingWeather} temperature={temperature} now={forecastNow}/>
               </>
             )}
 
@@ -728,7 +742,6 @@ export default function Home() {
                     </span>
                     <h3>{item.title}</h3>
                     <p>{item.description}</p>
-                    <strong>{item.suitability}</strong>
                   </article>
                 ))}
               </div>

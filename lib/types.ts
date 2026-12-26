@@ -16,7 +16,9 @@ export type WeatherDay = {
 export type WeatherHour = {
   time: string;
   temperature: number;
-  rainProbability: number;
+  rainProbability: number | null;
+  code: number | null;
+  isDay: boolean | null;
 };
 
 export type WeatherData = {
@@ -29,6 +31,8 @@ export type WeatherData = {
     isDay: boolean;
   };
   hourly: WeatherHour[];
+  hourlyStart: string;
+  utcOffsetSeconds: number;
   daily: WeatherDay[];
 };
 

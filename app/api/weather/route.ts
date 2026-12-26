@@ -1,5 +1,6 @@
 import { requireApiUser } from "@/lib/supabase/require-user";
 import { createServerTiming } from "@/lib/server-timing";
+import { selectNextForecastHours } from "@/lib/hourly-weather";
 
 
 import { NextRequest, NextResponse } from "next/server";
@@ -37,7 +38,9 @@ export async function GET(request: NextRequest) {
       ].join(","),
       hourly: [
         "temperature_2m",
-        "precipitation_probability"
+        "precipitation_probability",
+        "weather_code",
+        "is_day"
       ].join(","),
       daily: [
         "weather_code",
@@ -57,6 +60,8 @@ export async function GET(request: NextRequest) {
       return response.json();
     });
 
+    // The current observation is separate from the next 12 hourly forecasts.
+    const hourly = selectNextForecastHours(data.hourly, data.utc_offset_seconds);
     const weather = {
       current: {
         temperature: data.current.temperature_2m,
@@ -66,14 +71,9 @@ export async function GET(request: NextRequest) {
         code: data.current.weather_code,
         isDay: data.current.is_day === 1
       },
-      hourly: data.hourly.time.slice(0, 12).map(
-        (time: string, index: number) => ({
-          time,
-          temperature: data.hourly.temperature_2m[index],
-          rainProbability:
-            data.hourly.precipitation_probability[index] ?? 0
-        })
-      ),
+      hourly: hourly.hours,
+      hourlyStart: hourly.start,
+      utcOffsetSeconds: data.utc_offset_seconds,
       daily: data.daily.time.map(
         (date: string, index: number) => ({
           date,

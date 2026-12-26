@@ -21,9 +21,11 @@ function load(path, imports = {}, fetcher = () => { throw Error('Unexpected fetc
   return exports;
 }
 const timing = load('lib/server-timing.ts');
+const hourly = load("lib/hourly-weather.ts");
 const weatherData = {
+  utc_offset_seconds:19800,
   current: { temperature_2m:24, apparent_temperature:26, relative_humidity_2m:75, wind_speed_10m:9, weather_code:0, is_day:1 },
-  hourly: { time:['2026-12-23T12:00'], temperature_2m:[24], precipitation_probability:[0] },
+  hourly: { time:[hourly.forecastLocalHour(Date.now()+3600000,19800)], temperature_2m:[24], precipitation_probability:[0], weather_code:[0], is_day:[1] },
   daily: { time:['2026-12-23'], temperature_2m_max:[30], temperature_2m_min:[22], weather_code:[0], precipitation_probability_max:[0] },
 };
 function buildRoute(scope, { verify = 'ok', denied = null, providerFailed = false } = {}) {
@@ -41,6 +43,7 @@ function buildRoute(scope, { verify = 'ok', denied = null, providerFailed = fals
   const { GET } = load('app/api/'+scope+'/route.ts', {
     '@/lib/supabase/require-user':auth,
     '@/lib/server-timing':timing,
+    '@/lib/hourly-weather':hourly,
     '@supabase/supabase-js': { createClient: () => ({ rpc: async (name,args) => {
       calls.push(name);
       assert.equal(args.p_lat,15);

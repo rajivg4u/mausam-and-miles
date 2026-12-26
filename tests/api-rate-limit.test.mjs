@@ -18,6 +18,7 @@ function load(path, imports, env={}) {
   const require=name=>{
     if(name==='server-only')return {};
     if(name==='next/server')return {NextResponse:{json}};
+    if(name==='@/lib/hourly-weather')return load('lib/hourly-weather.ts',{},env);
     if(name==='@/lib/server-timing')return load('lib/server-timing.ts',{},env);
     if(name==='@/lib/journey-road-cache')return load('lib/journey-road-cache.ts',{},env);
     if(Object.hasOwn(imports,name))return imports[name];
